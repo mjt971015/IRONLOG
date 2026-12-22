@@ -941,7 +941,7 @@
               <div class="ex-en">${esc(ex.en || ex.sub)}</div>
             </div>
             <div class="ex-tags">
-              <span class="tag">${esc(window.EQUIP_LABELS[ex.equip] || ex.equip)}</span>
+              <span class="tag ${equipTagClass(ex.equip)}">${esc(window.EQUIP_LABELS[ex.equip] || ex.equip)}</span>
               ${isSel ? `<span class="tag blue">선택됨</span>` : ''}
             </div>
           </button>
@@ -1108,7 +1108,7 @@
       ${settings.showImages !== false && window.renderExHeroVisual ? window.renderExHeroVisual(ex) : ''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
         <span class="tag blue">${esc(window.PART_LABELS[ex.part] || ex.part)}</span>
-        <span class="tag">${esc(window.EQUIP_LABELS[ex.equip] || ex.equip)}</span>
+        <span class="tag ${equipTagClass(ex.equip)}">${esc(window.EQUIP_LABELS[ex.equip] || ex.equip)}</span>
         ${ex.sub ? `<span class="tag">${esc(ex.sub)}</span>` : ''}
         ${ex.custom ? `<span class="tag amber">직접 등록</span>` : ''}
       </div>
@@ -1820,19 +1820,6 @@
         <button class="sec-action" id="new-tpl-btn">+ 루틴 만들기</button>
       </div>
       <div class="tpl-grid">${tplCards}</div>
-
-      <div class="sec-head" style="margin-top:22px;">
-        <h2 class="sec-title">기구 바로 찾기</h2>
-        <button class="sec-action" id="goto-ex-btn">전체 보기</button>
-      </div>
-      <div class="card" style="padding:14px 16px;display:flex;align-items:center;gap:12px;cursor:pointer;" id="quick-search-card">
-        <img src="icon-192.png" alt="" style="width:36px;height:36px;flex-shrink:0;border-radius:8px;object-fit:cover;">
-        <div style="flex:1;min-width:0;">
-          <div style="font-size:14.5px;font-weight:700;">해머스트렝스 · 맥그립 · 천국의 계단까지</div>
-          <div style="font-size:12.5px;color:var(--quiet);margin-top:2px;">한글/영문/별칭으로 ${totalEx}종 기구를 바로 찾아 기록하세요</div>
-        </div>
-        ${glyph('chevron-right', 'glyph-sm')}
-      </div>
     `;
   }
 
@@ -1889,6 +1876,14 @@
     `;
   }
 
+  function equipTagClass(equip) {
+    if (equip === 'machine_plate') return 'blue';
+    if (equip === 'machine_pin') return 'green';
+    if (equip === 'cable') return 'orange';
+    if (equip === 'smith') return 'navy';
+    return '';
+  }
+
   function renderExerciseRowsHtml() {
     const list = filterExercises(exQuery, exFavOnly ? 'all' : exPart, exEquip, exFavOnly);
     const rows = list.slice(0, 150).map(ex => {
@@ -1901,7 +1896,7 @@
             <div class="ex-en">${esc(ex.en || '')}${ex.sub ? ` · ${esc(ex.sub)}` : ''}</div>
           </div>
           <div class="ex-tags">
-            <span class="tag ${ex.equip === 'machine_plate' ? 'blue' : (ex.equip === 'machine_pin' ? 'green' : '')}">${esc(window.EQUIP_LABELS[ex.equip] || ex.equip)}</span>
+            <span class="tag ${equipTagClass(ex.equip)}">${esc(window.EQUIP_LABELS[ex.equip] || ex.equip)}</span>
           </div>
         </button>
       `;
@@ -2039,8 +2034,6 @@
     if (currentTab === 'start') {
       document.getElementById('start-empty-btn').onclick = () => startWorkout(getTimeOfDayWorkoutName(), [], null);
       document.getElementById('new-tpl-btn').onclick = () => openTemplateEditor(null);
-      document.getElementById('goto-ex-btn').onclick = () => { currentTab = 'exercises'; renderApp(); };
-      document.getElementById('quick-search-card').onclick = () => { currentTab = 'exercises'; renderApp(); };
       app.querySelectorAll('[data-tpl-start]').forEach(b => {
         b.onclick = () => {
           const tpl = templates.find(t => t.id === b.dataset.tplStart);
