@@ -29,7 +29,7 @@
   let statSelectedEx = null;
 
   // Data caches loaded from localStorage
-  let settings = { unit: 'kg', restSec: 90, autoRest: true, showImages: true };
+  let settings = { unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true };
   let customExercises = [];
   let favSet = new Set();
   let templates = [];
@@ -343,6 +343,84 @@
   }
 
   // ---- Start / Manage Workout ----
+  function getTimeOfDayWorkoutName(date) {
+    const h = (date || new Date()).getHours();
+    if (h < 6) return '새벽 워크아웃';
+    if (h < 11) return '아침 워크아웃';
+    if (h < 16) return '점심 워크아웃';
+    if (h < 21) return '저녁 워크아웃';
+    return '밤 워크아웃';
+  }
+  function fmtClockTime(ts) {
+    const d = new Date(ts);
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+  function calcActiveSummary() {
+    let setsDone = 0, vol = 0;
+    if (!activeWorkout) return { setsDone, vol, elapsedSec: 0 };
+    (activeWorkout.exercises || []).forEach(ex => {
+      (ex.sets || []).forEach(s => {
+        if (!s.done) return;
+        setsDone++;
+        const w = Number(s.w) || 0, r = Number(s.r) || 0;
+        if (s.type !== 'W') vol += w * r;
+      });
+    });
+    return { setsDone, vol, elapsedSec: Math.max(0, Math.floor((Date.now() - activeWorkout.startedAt) / 1000)) };
+  }
+  async function closeActiveNotification() {
+    try {
+      if (!('serviceWorker' in navigator)) return;
+      const reg = await navigator.serviceWorker.ready;
+      const list = await reg.getNotifications({ tag: 'ironlog-active' });
+      list.forEach(n => n.close());
+    } catch {}
+  }
+  async function syncActiveNotification(opts) {
+    try {
+      if (!('Notification' in window) || !('serviceWorker' in navigator)) return;
+      if (!activeWorkout || settings.liveNotif === false) {
+        closeActiveNotification();
+        return;
+      }
+      if (Notification.permission !== 'granted') return;
+      const reg = await navigator.serviceWorker.ready;
+      const { setsDone, vol, elapsedSec } = calcActiveSummary();
+      const alertMode = !!(opts && opts.alert);
+      let title = activeWorkout.name || getTimeOfDayWorkoutName();
+      let body = `진행 중 (${fmtDuration(elapsedSec)}) · 완료 ${setsDone}세트 · ${fmtVol(vol)}${settings.unit}`;
+      if (opts && opts.restFinished) {
+        title = `휴식 종료! · ${activeWorkout.name || getTimeOfDayWorkoutName()}`;
+        body = `다음 세트를 시작해 보세요 · 완료 ${setsDone}세트 · ${fmtVol(vol)}${settings.unit}`;
+      } else if (restState) {
+        const left = Math.max(0, Math.ceil((restState.endAt - Date.now()) / 1000));
+        const exLabel = restState.exName ? ` · ${restState.exName}` : '';
+        body = `휴식 ${fmtDuration(left)} 남음 (~${fmtClockTime(restState.endAt)})${exLabel} · ${setsDone}세트`;
+      }
+      await reg.showNotification(title, {
+        tag: 'ironlog-active',
+        body,
+        icon: './icon-192.png',
+        badge: './icon-192.png',
+        silent: !alertMode,
+        renotify: alertMode,
+        timestamp: activeWorkout.startedAt,
+        data: { url: './' },
+      });
+    } catch {}
+  }
+  function maybeRequestNotifPermission() {
+    try {
+      if (!('Notification' in window) || settings.liveNotif === false) return;
+      if (Notification.permission === 'default') {
+        Notification.requestPermission().then(p => {
+          if (p === 'granted') syncActiveNotification();
+        }).catch(() => {});
+      }
+    } catch {}
+  }
+
   function startWorkout(name, exIds, tplId) {
     if (activeWorkout) {
       loggerOpen = true;
@@ -367,7 +445,7 @@
     });
     activeWorkout = {
       id: uid('log_'),
-      name: name || '오늘의 운동',
+      name: name || getTimeOfDayWorkoutName(),
       tplId: tplId || null,
       startedAt: Date.now(),
       exercises: items,
@@ -377,6 +455,8 @@
     startElapsedLoop();
     renderLogger();
     renderMiniBar();
+    maybeRequestNotifPermission();
+    syncActiveNotification();
   }
 
   function startElapsedLoop() {
@@ -397,6 +477,7 @@
     restState = { endAt: Date.now() + total * 1000, totalSec: total, exName: exName || '' };
     clearInterval(restTimer);
     renderRestBar();
+    syncActiveNotification();
     restTimer = setInterval(() => {
       if (!restState) { clearInterval(restTimer); return; }
       const left = Math.ceil((restState.endAt - Date.now()) / 1000);
@@ -406,6 +487,7 @@
         renderRestBar();
         showToast('휴식 끝! 다음 세트 가볼까요?');
         try { if (navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch {}
+        syncActiveNotification({ alert: true, restFinished: true });
       } else {
         renderRestBar();
       }
@@ -440,11 +522,13 @@
           restState = null;
           clearInterval(restTimer);
           renderRestBar();
+          syncActiveNotification();
         } else {
           const delta = Number(act) * 1000;
           restState.endAt = Math.max(Date.now() + 1000, restState.endAt + delta);
           restState.totalSec = Math.max(restState.totalSec, Math.ceil((restState.endAt - Date.now()) / 1000));
           renderRestBar();
+          syncActiveNotification();
         }
       };
     });
@@ -671,6 +755,8 @@
           renderLogger();
           if (s.done && settings.autoRest) {
             startRestTimer(settings.restSec, meta.ko);
+          } else {
+            syncActiveNotification();
           }
         };
       });
@@ -723,6 +809,7 @@
         closeSheet();
         renderLogger();
         renderMiniBar();
+        closeActiveNotification();
         showToast('운동을 취소했어요');
       };
     });
@@ -793,7 +880,7 @@
       body.querySelector('#fin-confirm-btn').onclick = () => {
         const log = {
           id: activeWorkout.id,
-          name: activeWorkout.name || '오늘의 운동',
+          name: activeWorkout.name || getTimeOfDayWorkoutName(),
           startedAt: activeWorkout.startedAt,
           endedAt: Date.now(),
           durationSec,
@@ -823,6 +910,7 @@
         closeSheet();
         renderLogger();
         renderMiniBar();
+        closeActiveNotification();
         currentTab = 'history';
         renderApp();
         showToast('오늘 운동 기록을 저장했어요!');
@@ -1217,6 +1305,13 @@
           </div>
           <input type="checkbox" class="chk-box" id="set-show-images" ${settings.showImages !== false ? 'checked' : ''}>
         </label>
+        <label class="chk-row" for="set-live-notif" style="margin-top:8px;">
+          <div>
+            <div style="font-size:14.5px;font-weight:650;">상단 알림창 운동·휴식 표시</div>
+            <div style="font-size:12px;color:var(--quiet);margin-top:2px;">운동 중 앱을 나가도 알림창에 진행 정보와 휴식 종료 시각 표시</div>
+          </div>
+          <input type="checkbox" class="chk-box" id="set-live-notif" ${settings.liveNotif !== false ? 'checked' : ''}>
+        </label>
       </div>
       <div style="margin:20px 0 10px;font-size:13.5px;font-weight:700;">Strong 앱 데이터 연동</div>
       <p style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin:0 0 12px;">
@@ -1239,6 +1334,18 @@
         renderApp();
         if (loggerOpen) renderLogger();
         showToast(settings.showImages ? '동작 이미지를 표시할게요' : '동작 이미지를 숨겼어요');
+      };
+      body.querySelector('#set-live-notif').onchange = (e) => {
+        settings.liveNotif = !!e.target.checked;
+        saveSettings();
+        if (settings.liveNotif) {
+          maybeRequestNotifPermission();
+          syncActiveNotification();
+          showToast('운동 중 상단 알림창에 표시할게요');
+        } else {
+          closeActiveNotification();
+          showToast('상단 알림창 표시를 껐어요');
+        }
       };
       body.querySelector('#merge-dup-btn').onclick = () => {
         const res = mergeDuplicateExercises(false);
@@ -1701,7 +1808,7 @@
             <div class="hero-stat-val">${streak}주</div>
           </div>
         </div>
-        <button class="hero-cta" id="start-empty-btn">${glyph('plus', 'glyph-sm')} ${activeWorkout ? '진행 중인 운동 이어하기' : '빈 운동 바로 시작'}</button>
+        <button class="hero-cta" id="start-empty-btn">${glyph('plus', 'glyph-sm')} ${activeWorkout ? '진행 중인 운동 이어하기' : `${getTimeOfDayWorkoutName()} 시작`}</button>
       </div>
 
       <div class="sec-head">
@@ -1926,7 +2033,7 @@
     if (settingsBtn) settingsBtn.onclick = openSettingsSheet;
 
     if (currentTab === 'start') {
-      document.getElementById('start-empty-btn').onclick = () => startWorkout('오늘의 운동', [], null);
+      document.getElementById('start-empty-btn').onclick = () => startWorkout(getTimeOfDayWorkoutName(), [], null);
       document.getElementById('new-tpl-btn').onclick = () => openTemplateEditor(null);
       document.getElementById('goto-ex-btn').onclick = () => { currentTab = 'exercises'; renderApp(); };
       document.getElementById('quick-search-card').onclick = () => { currentTab = 'exercises'; renderApp(); };
@@ -1997,6 +2104,10 @@
     if (file) handleCsvImport(file);
     e.target.value = '';
   };
+
+  document.addEventListener('visibilitychange', () => {
+    if (activeWorkout) syncActiveNotification();
+  });
 
   loadAll();
   const autoMerge = mergeDuplicateExercises(true);
