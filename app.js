@@ -1881,6 +1881,8 @@
     if (equip === 'machine_pin') return 'green';
     if (equip === 'cable') return 'orange';
     if (equip === 'smith') return 'navy';
+    if (equip === 'barbell') return 'red';
+    if (equip === 'dumbbell') return 'amber';
     return '';
   }
 
