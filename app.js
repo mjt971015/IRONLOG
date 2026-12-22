@@ -388,8 +388,12 @@
       const reg = await navigator.serviceWorker.ready;
       const { setsDone, vol, elapsedSec } = calcActiveSummary();
       const alertMode = !!(opts && opts.alert);
+      const startHHMM = fmtClockTime(activeWorkout.startedAt).slice(0, 5);
+      const hasExercises = (activeWorkout.exercises || []).length > 0;
       let title = activeWorkout.name || getTimeOfDayWorkoutName();
-      let body = `진행 중 (${fmtDuration(elapsedSec)}) · 완료 ${setsDone}세트 · ${fmtVol(vol)}${settings.unit}`;
+      let body = hasExercises
+        ? `진행 중 (${fmtDuration(elapsedSec)}) · 완료 ${setsDone}세트 · ${fmtVol(vol)}${settings.unit} · 시작 ${startHHMM}`
+        : `아직 추가된 운동이 없습니다 · 시작 ${startHHMM}`;
       if (opts && opts.restFinished) {
         title = `휴식 종료! · ${activeWorkout.name || getTimeOfDayWorkoutName()}`;
         body = `다음 세트를 시작해 보세요 · 완료 ${setsDone}세트 · ${fmtVol(vol)}${settings.unit}`;
@@ -402,7 +406,7 @@
         tag: 'ironlog-active',
         body,
         icon: './icon-192.png',
-        badge: './icon-192.png',
+        badge: './badge.png',
         silent: !alertMode,
         renotify: alertMode,
         timestamp: activeWorkout.startedAt,
