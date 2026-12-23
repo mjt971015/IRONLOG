@@ -1,6 +1,6 @@
 {
-  "versionCode": 17,
-  "versionName": "1.1.15",
+  "versionCode": 18,
+  "versionName": "1.1.16",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "아이언쌤 AI 코치 추가(운동·식단 전담 트레이너), 운동완료 '철컥' 2단 래치음, 음식명 검색 힌트(음식명 입력 후 🔍)"
+  "notes": "운동완료 총 장전 '철—컥!' 효과음 개선, 아이언쌤 인사·맞장구 응답 허용, 새 런처 아이콘(분필 캐릭터) 적용"
 }
