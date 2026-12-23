@@ -1429,7 +1429,84 @@ input:focus, select:focus, textarea:focus {
   outline-offset: 2px;
 }
 @keyframes diet-spin { to { transform: rotate(360deg); } }
-</style>
+.pr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  background: rgb(245 158 11 / .18);
+  color: #D97706;
+  border: 1px solid rgb(245 158 11 / .35);
+  vertical-align: middle;
+  margin-left: 4px;
+}
+.theme-dark .pr-badge { color: #FBBF24; }
+@media (prefers-color-scheme: dark) {
+  .pr-badge { color: #FBBF24; }
+}
+.ex-rest-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--fill);
+  color: var(--quiet);
+  border: 1px solid var(--line, rgb(128 128 128 / .2));
+  cursor: pointer;
+  margin-left: 6px;
+  transition: transform .08s ease, background .12s ease;
+}
+.ex-rest-pill.custom {
+  background: rgb(59 130 246 / .15);
+  color: #3B82F6;
+  border-color: rgb(59 130 246 / .32);
+}
+.ex-rest-pill:active { transform: scale(0.95); }
+.ex-rest-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.set-pr-dot {
+  position: absolute;
+  top: -5px;
+  right: -3px;
+  font-size: 9px;
+  line-height: 1;
+  background: #F59E0B;
+  color: #111;
+  font-weight: 900;
+  padding: 1px 4px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+.set-check-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--fill);
+  color: var(--ink);
+  border: 1px solid var(--line, rgb(128 128 128 / .22));
+  cursor: pointer;
+}
+.sort-btn:active { transform: scale(0.96); }
 </head>
 <body>
 <svg style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
@@ -1492,6 +1569,7 @@ input:focus, select:focus, textarea:focus {
 <div id="sheet-root"></div>
 <div id="toast" class="toast hidden"></div>
 <input type="file" id="csv-file-input" accept=".csv,text/csv" class="hidden">
+<input type="file" id="json-backup-input" accept="application/json,.json" class="hidden">
 <input type="file" id="diet-cam-input" accept="image/*" capture="environment" class="hidden">
 <input type="file" id="diet-gal-input" accept="image/*" class="hidden">
 

@@ -22,6 +22,7 @@
   let elapsedTimer = null;
   let restTimer = null;
   let restState = null; // { endAt, totalSec, exName }
+  let wakeLockSentinel = null;
   let toastTimer = null;
 
   // Filters
@@ -35,6 +36,7 @@
   const DEFAULT_MEAL_TYPES = ['아침', '점심', '저녁', '간식'];
   let settings = {
     unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true,
+    keepAwake: true, exRestMap: {}, exSort: 'auto',
     geminiKey: '', geminiModel: 'gemini-3.5-flash-lite',
     dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
     mealTypes: ['아침', '점심', '저녁', '간식'],
@@ -140,9 +142,95 @@
   function getEx(id) {
     return customExercises.find(e => e.id === id) || BUILTIN_LIST.find(e => e.id === id) || null;
   }
+  const EX_SORT_LABELS = {
+    fav: '즐겨찾기 우선',
+    alpha: '가나다순',
+    freq: '자주 하는 순',
+    recent: '최근 한 순',
+    default: '기본 순서',
+  };
+
+  function getEffectiveSortMode() {
+    const mode = settings.exSort || 'auto';
+    if (mode === 'auto' || mode === 'fav_alpha') {
+      return favSet.size > 0 ? 'fav' : 'alpha';
+    }
+    return EX_SORT_LABELS[mode] ? mode : (favSet.size > 0 ? 'fav' : 'alpha');
+  }
+
+  function getExSortDisplayLabel() {
+    return EX_SORT_LABELS[getEffectiveSortMode()];
+  }
+
+  function getExSortStats() {
+    const freq = {}, lastAt = {};
+    logs.forEach(l => {
+      const t = l.endedAt || l.startedAt || 0;
+      (l.exercises || []).forEach(ex => {
+        freq[ex.id] = (freq[ex.id] || 0) + 1;
+        if (t > (lastAt[ex.id] || 0)) lastAt[ex.id] = t;
+      });
+    });
+    return { freq, lastAt };
+  }
+
+  function sortExercises(list) {
+    const mode = getEffectiveSortMode();
+    if (mode === 'default') return list;
+    const stats = (mode === 'freq' || mode === 'recent') ? getExSortStats() : null;
+    const koCmp = (a, b) => String(a.ko || '').localeCompare(String(b.ko || ''), 'ko');
+    return list.slice().sort((a, b) => {
+      const fa = favSet.has(a.id) ? 1 : 0;
+      const fb = favSet.has(b.id) ? 1 : 0;
+      if (mode === 'fav') {
+        if (fa !== fb) return fb - fa;
+        return koCmp(a, b);
+      }
+      if (mode === 'alpha') return koCmp(a, b);
+      if (mode === 'freq') {
+        const diff = (stats.freq[b.id] || 0) - (stats.freq[a.id] || 0);
+        if (diff !== 0) return diff;
+        if (fa !== fb) return fb - fa;
+        return koCmp(a, b);
+      }
+      if (mode === 'recent') {
+        const diff = (stats.lastAt[b.id] || 0) - (stats.lastAt[a.id] || 0);
+        if (diff !== 0) return diff;
+        if (fa !== fb) return fb - fa;
+        return koCmp(a, b);
+      }
+      return 0;
+    });
+  }
+
+  function openExSortSheet(onDone) {
+    const cur = getEffectiveSortMode();
+    openSheet('정렬 기준', `
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${Object.entries(EX_SORT_LABELS).map(([k, lbl]) => `
+          <button class="btn block ${cur === k ? 'primary' : ''}" data-pick-sort="${k}" style="justify-content:space-between;">
+            <span>${lbl}</span>
+            <span>${cur === k ? '선택됨' : ''}</span>
+          </button>
+        `).join('')}
+      </div>
+    `, (sBody) => {
+      sBody.querySelectorAll('[data-pick-sort]').forEach(b => {
+        b.onclick = () => {
+          settings.exSort = b.dataset.pickSort;
+          saveSettings();
+          closeSheet();
+          if (onDone) onDone();
+          updateExerciseResultsOnly();
+          showToast(`${EX_SORT_LABELS[settings.exSort]}으로 정렬했어요`);
+        };
+      });
+    });
+  }
+
   function filterExercises(q, part, equip, favOnly) {
     const terms = (q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return allExercises().filter(ex => {
+    const filtered = allExercises().filter(ex => {
       if (favOnly && !favSet.has(ex.id)) return false;
       if (part && part !== 'all' && ex.part !== part) return false;
       if (equip && equip !== 'all' && ex.equip !== equip) return false;
@@ -150,12 +238,14 @@
       const hay = `${ex.ko} ${ex.en} ${ex.sub} ${ex.aliases} ${window.PART_LABELS[ex.part] || ''} ${window.EQUIP_LABELS[ex.equip] || ''}`.toLowerCase();
       return terms.every(t => hay.includes(t));
     });
+    return sortExercises(filtered);
   }
 
   // ---- Load & Save ----
   function loadAll() {
     settings = {
       unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true,
+      keepAwake: true, exRestMap: {}, exSort: 'auto',
       geminiKey: '', geminiModel: 'gemini-3.5-flash-lite',
       dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
       mealTypes: DEFAULT_MEAL_TYPES.slice(),
@@ -166,6 +256,9 @@
       const parsed = safeParse(sRaw, null);
       if (parsed && typeof parsed === 'object') {
         settings = Object.assign(settings, parsed);
+        if (!settings.exRestMap || typeof settings.exRestMap !== 'object') settings.exRestMap = {};
+        if (settings.keepAwake === undefined) settings.keepAwake = true;
+        if (!settings.exSort || (!EX_SORT_LABELS[settings.exSort] && settings.exSort !== 'auto')) settings.exSort = 'auto';
         settings.dietGoals = Object.assign({ kcal: 2400, carbs: 280, protein: 160, fat: 70 }, parsed.dietGoals || {});
         if (!Array.isArray(settings.customMealTypes)) settings.customMealTypes = [];
         if (!Array.isArray(settings.mealTypes) || !settings.mealTypes.length) {
@@ -524,6 +617,73 @@
     }, 1000);
   }
 
+  function getExRestSec(exId) {
+    const custom = settings.exRestMap && Number(settings.exRestMap[exId]);
+    if (custom >= 10) return custom;
+    return Number(settings.restSec) || 90;
+  }
+
+  function getExercisePRBest(exId) {
+    let maxW = 0, max1RM = 0;
+    logs.forEach(l => {
+      (l.exercises || []).forEach(ex => {
+        if (ex.id !== exId) return;
+        (ex.sets || []).forEach(s => {
+          if (s.type === 'W') return;
+          const w = Number(s.w) || 0;
+          const r = Number(s.r) || 0;
+          if (w <= 0 || r <= 0) return;
+          if (w > maxW) maxW = w;
+          const rm = calc1RM(w, r);
+          if (rm > max1RM) max1RM = rm;
+        });
+      });
+    });
+    return { maxW, max1RM };
+  }
+
+  function evalActiveSetPR(exId, sets, sIdx, best) {
+    const s = sets[sIdx];
+    if (!s || !s.done || s.type === 'W') return null;
+    const w = Number(s.w) || 0;
+    const r = Number(s.r) || 0;
+    if (w <= 0 || r <= 0) return null;
+    if (!best.maxW && !best.max1RM) return null; // need prior history to celebrate beating PR
+    const e1rm = calc1RM(w, r);
+    let prevW = best.maxW;
+    let prev1RM = best.max1RM;
+    for (let i = 0; i < sIdx; i++) {
+      const ps = sets[i];
+      if (!ps.done || ps.type === 'W') continue;
+      const pw = Number(ps.w) || 0, pr = Number(ps.r) || 0;
+      if (pw > prevW) prevW = pw;
+      const prm = calc1RM(pw, pr);
+      if (prm > prev1RM) prev1RM = prm;
+    }
+    if (w > prevW) return { kind: '무게 PR', e1rm };
+    if (e1rm > prev1RM + 0.05) return { kind: '1RM PR', e1rm };
+    return null;
+  }
+
+  async function syncWakeLock() {
+    const want = !!(activeWorkout && loggerOpen && settings.keepAwake !== false);
+    if (!('wakeLock' in navigator)) return;
+    try {
+      if (want && document.visibilityState === 'visible') {
+        if (!wakeLockSentinel) {
+          wakeLockSentinel = await navigator.wakeLock.request('screen');
+          wakeLockSentinel.addEventListener('release', () => { wakeLockSentinel = null; });
+        }
+      } else if (wakeLockSentinel) {
+        await wakeLockSentinel.release();
+        wakeLockSentinel = null;
+      }
+    } catch {}
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') syncWakeLock();
+  });
+
   function startRestTimer(seconds, exName, exIdx, setIdx) {
     const total = Math.max(10, Number(seconds) || settings.restSec || 90);
     restState = {
@@ -653,17 +813,28 @@
     const exCards = activeWorkout.exercises.map((item, exIdx) => {
       const meta = getEx(item.id) || { ko: item.id, en: '', part: 'other', equip: 'other', mode: 'wr' };
       const prev = getPrevSets(item.id);
+      const prBest = getExercisePRBest(item.id);
+      const customRest = settings.exRestMap && Number(settings.exRestMap[item.id]);
+      const restSecForEx = getExRestSec(item.id);
       const isTime = meta.mode === 'time';
       const isCardio = meta.mode === 'cardio';
       const col1 = isCardio ? '분' : (isTime ? '초' : settings.unit);
       const col2 = isCardio ? 'km/Lv' : (isTime ? '메모' : '회');
       let normalCount = 0;
+      let exHasPR = false;
+      let bestSession1RM = 0;
 
       const rows = item.sets.map((s, sIdx) => {
         let label = s.type;
         if (s.type === 'N') { normalCount++; label = String(normalCount); }
         const p = prev[sIdx];
         const prevTxt = p ? (isTime ? `${p.w || 0}초` : `${p.w || 0}${isCardio ? '분' : ''}×${p.r || 0}`) : '-';
+        const prInfo = (!isTime && !isCardio) ? evalActiveSetPR(item.id, item.sets, sIdx, prBest) : null;
+        if (prInfo) exHasPR = true;
+        if (s.done && s.type !== 'W' && !isTime && !isCardio) {
+          const rm = calc1RM(Number(s.w) || 0, Number(s.r) || 0);
+          if (rm > bestSession1RM) bestSession1RM = rm;
+        }
         const showInlineRest = restState && restState.exIdx === exIdx && restState.setIdx === sIdx;
         const left = showInlineRest ? Math.max(0, Math.ceil((restState.endAt - Date.now()) / 1000)) : 0;
         const pct = showInlineRest ? Math.min(100, Math.max(0, (left / restState.totalSec) * 100)) : 0;
@@ -674,7 +845,10 @@
             <input class="set-input" type="number" step="0.5" inputmode="decimal" data-field="w" value="${esc(s.w)}" placeholder="${p ? esc(p.w) : '0'}">
             <input class="set-input" type="${isTime ? 'text' : 'number'}" step="1" inputmode="${isTime ? 'text' : 'numeric'}" data-field="r" value="${esc(s.r)}" placeholder="${p ? esc(p.r) : '0'}">
             <button class="set-rpe-btn ${s.rpe ? 'has-val' : ''}" data-act="rpe" title="RPE 선택">${s.rpe ? esc(s.rpe) : '-'}</button>
-            <button class="set-check-btn" data-act="done" aria-label="세트 완료">${glyph('check', 'glyph-sm')}</button>
+            <div class="set-check-wrap">
+              <button class="set-check-btn" data-act="done" aria-label="세트 완료">${glyph('check', 'glyph-sm')}</button>
+              ${prInfo ? `<span class="set-pr-dot">PR</span>` : ''}
+            </div>
           </div>
           ${showInlineRest ? `
             <div class="inline-rest-bar" id="inline-rest-bar">
@@ -699,8 +873,11 @@
             <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
               ${settings.showImages !== false && window.renderExThumb ? window.renderExThumb(meta, 40) : ''}
               <div style="min-width:0;">
-                <h3 class="log-ex-name" data-act="detail">${esc(meta.ko)}</h3>
-                <div class="log-ex-sub">${esc(window.EQUIP_LABELS[meta.equip] || '')} · ${esc(meta.sub || window.PART_LABELS[meta.part] || '')}</div>
+                <h3 class="log-ex-name" data-act="detail">${esc(meta.ko)}${exHasPR ? `<span class="pr-badge">🏆 PR</span>` : ''}</h3>
+                <div class="log-ex-sub" style="display:flex;align-items:center;flex-wrap:wrap;gap:2px;">
+                  <span>${esc(window.EQUIP_LABELS[meta.equip] || '')} · ${esc(meta.sub || window.PART_LABELS[meta.part] || '')}${bestSession1RM > 0 ? ` · e1RM ${bestSession1RM.toFixed(1)}${settings.unit}` : ''}</span>
+                  <button class="ex-rest-pill ${customRest >= 10 ? 'custom' : ''}" data-act="ex-rest" title="이 종목 기본 휴식시간 설정">⏱ ${restSecForEx}초</button>
+                </div>
               </div>
             </div>
             <div style="display:flex;gap:4px;">
@@ -782,6 +959,36 @@
       const meta = getEx(item.id) || { ko: item.id };
 
       card.querySelector('[data-act="detail"]').onclick = () => openExerciseDetail(item.id);
+      const restPill = card.querySelector('[data-act="ex-rest"]');
+      if (restPill) {
+        restPill.onclick = (ev) => {
+          ev.stopPropagation();
+          const curCustom = settings.exRestMap && Number(settings.exRestMap[item.id]);
+          const presets = [45, 60, 90, 120, 150, 180, 240, 300];
+          openSheet(`${meta.ko} · 휴식시간`, `
+            <div style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin-bottom:12px;">
+              이 종목을 체크할 때마다 적용되는 기본 휴식시간이에요. (전체 기본값: ${settings.restSec}초)
+            </div>
+            <div class="ex-rest-grid">
+              ${presets.map(secOpt => `<button class="rpe-chip ${curCustom === secOpt ? 'active' : ''}" data-pick-exrest="${secOpt}">${secOpt}초</button>`).join('')}
+            </div>
+            <button class="btn block" style="margin-top:12px;" data-pick-exrest="0">전체 기본값(${settings.restSec}초) 사용</button>
+          `, (sBody) => {
+            sBody.querySelectorAll('[data-pick-exrest]').forEach(btn => {
+              btn.onclick = () => {
+                const v = Number(btn.dataset.pickExrest);
+                if (!settings.exRestMap || typeof settings.exRestMap !== 'object') settings.exRestMap = {};
+                if (v > 0) settings.exRestMap[item.id] = v;
+                else delete settings.exRestMap[item.id];
+                saveSettings();
+                closeSheet();
+                renderLogger();
+                showToast(v > 0 ? `${meta.ko} 휴식시간 ${v}초로 저장!` : '전체 기본 휴식시간을 따라요');
+              };
+            });
+          });
+        };
+      }
       card.querySelector('[data-act="replace"]').onclick = () => {
         openExercisePicker({
           title: '종목 교체',
@@ -924,8 +1131,15 @@
             if (p && p.r) s.r = String(p.r);
           }
           saveActive();
+          if (s.done) {
+            const prMeta = getEx(item.id) || { mode: 'wr' };
+            if (prMeta.mode !== 'time' && prMeta.mode !== 'cardio') {
+              const prRes = evalActiveSetPR(item.id, item.sets, sIdx, getExercisePRBest(item.id));
+              if (prRes) showToast(`🏆 ${prRes.kind}! 예상 1RM ${prRes.e1rm.toFixed(1)}${settings.unit}`);
+            }
+          }
           if (s.done && settings.autoRest) {
-            startRestTimer(settings.restSec, meta.ko, exIdx, sIdx);
+            startRestTimer(getExRestSec(item.id), meta.ko, exIdx, sIdx);
           } else if (!s.done && restState && restState.exIdx === exIdx && restState.setIdx === sIdx) {
             restState = null; clearInterval(restTimer);
             syncActiveNotification();
@@ -961,6 +1175,7 @@
     });
 
     renderRestBar();
+    syncWakeLock();
   }
 
   // ---- Modals / Sheets ----
@@ -1125,13 +1340,16 @@
       const list = filterExercises(q, part, equip, false);
       const listEl = body.querySelector('#pick-list');
       body.querySelector('#pick-count').textContent = `${list.length}종 검색됨`;
+      const sortLbl = body.querySelector('#pick-sort-btn');
+      if (sortLbl) sortLbl.textContent = `정렬: ${getExSortDisplayLabel()}`;
       listEl.innerHTML = list.slice(0, 120).map(ex => {
         const isSel = picked.has(ex.id);
+        const fav = favSet.has(ex.id);
         return `
           <button class="ex-row" data-id="${ex.id}" style="${isSel ? 'background:var(--accent-soft);' : ''}">
             ${settings.showImages !== false && window.renderExThumb ? window.renderExThumb(ex, 40) : ''}
             <div class="ex-row-main">
-              <div class="ex-ko">${esc(ex.ko)}</div>
+              <div class="ex-ko">${fav ? '★ ' : ''}${esc(ex.ko)}</div>
               <div class="ex-en">${esc(ex.en || ex.sub)}</div>
             </div>
             <div class="ex-tags">
@@ -1178,12 +1396,28 @@
         <button class="btn sm" id="pick-custom-btn">+ 직접 등록</button>
       </div>
       <div class="chip-strip" id="pick-parts">${partChips}</div>
-      <div class="ex-count-line"><span id="pick-count"></span></div>
-      <div id="pick-list" style="margin:0 -6px;${opts.multi ? 'padding-bottom:68px;' : ''}"></div>
-      ${opts.multi ? `<div style="position:sticky;bottom:0;padding-top:10px;background:var(--card);"><button class="btn primary block" id="pick-confirm" disabled style="opacity:.5;">운동을 선택하세요</button></div>` : ''}
+      <div class="ex-count-line" style="align-items:center;">
+        <span id="pick-count"></span>
+        <button class="sort-btn" id="pick-sort-btn">정렬: ${getExSortDisplayLabel()}</button>
+      </div>
+      <div id="pick-list" style="margin:0 -6px;${opts.multi ? 'padding-bottom:14px;' : ''}"></div>
+      ${opts.multi ? `<div style="position:sticky;bottom:0;margin:0 -18px;padding:12px 18px calc(18px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line, rgb(128 128 128 / .18));"><button class="btn primary block" id="pick-confirm" disabled style="opacity:.5;">운동을 선택하세요</button></div>` : ''}
     `, (body) => {
+      if (opts.multi) body.style.paddingBottom = '0px';
       body.querySelector('#pick-search').oninput = (e) => { q = e.target.value; renderBody(body); };
       body.querySelector('#pick-equip').onchange = (e) => { equip = e.target.value; renderBody(body); };
+      const pickSortBtn = body.querySelector('#pick-sort-btn');
+      if (pickSortBtn) {
+        pickSortBtn.onclick = () => {
+          const order = Object.keys(EX_SORT_LABELS);
+          const idx = order.indexOf(getEffectiveSortMode());
+          settings.exSort = order[(idx + 1) % order.length];
+          saveSettings();
+          renderBody(body);
+          updateExerciseResultsOnly();
+          showToast(`정렬: ${getExSortDisplayLabel()}`);
+        };
+      }
       body.querySelector('#pick-parts').querySelectorAll('.chip').forEach(c => {
         c.onclick = () => {
           part = c.dataset.part;
@@ -1505,6 +1739,13 @@
           </div>
           <input type="checkbox" class="chk-box" id="set-show-images" ${settings.showImages !== false ? 'checked' : ''}>
         </label>
+        <label class="chk-row" for="set-keep-awake" style="margin-top:8px;">
+          <div>
+            <div style="font-size:14.5px;font-weight:650;">운동 중 화면 꺼짐 방지</div>
+            <div style="font-size:12px;color:var(--quiet);margin-top:2px;">운동 화면이 열려 있는 동안 화면이 자동으로 꺼지지 않게 유지</div>
+          </div>
+          <input type="checkbox" class="chk-box" id="set-keep-awake" ${settings.keepAwake !== false ? 'checked' : ''}>
+        </label>
         <label class="chk-row" for="set-live-notif" style="margin-top:8px;">
           <div>
             <div style="font-size:14.5px;font-weight:650;">상단 알림창 운동·휴식 표시</div>
@@ -1539,6 +1780,15 @@
         </select>
       </div>
       <hr class="setting-divider">
+      <div style="margin:0 0 8px;font-size:13.5px;font-weight:700;">통합 백업 / 복원 (운동 + 식단 + 즐겨찾기)</div>
+      <p style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin:0 0 12px;">
+        운동 기록·루틴·직접 추가한 기구·식단·자주 먹는 식단·체성분·종목별 휴식시간을 한 파일(JSON)으로 저장해요. (Gemini API 키는 보안을 위해 제외됩니다)
+      </p>
+      <div style="display:flex;gap:8px;">
+        <button class="btn accent block" id="json-export-btn">${glyph('download', 'glyph-sm')} 백업 저장</button>
+        <button class="btn block" id="json-import-btn">${glyph('upload', 'glyph-sm')} 백업 복원</button>
+      </div>
+      <hr class="setting-divider">
       <div style="margin:0 0 8px;font-size:13.5px;font-weight:700;">Strong 앱 데이터 연동</div>
       <p style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin:0 0 12px;">
         Strong 앱 설정 → Export Strong Data로 뽑은 CSV 파일을 가져오면 기존 운동 기록이 그대로 들어와요. 등록되지 않은 운동은 자동으로 추가됩니다.
@@ -1564,6 +1814,17 @@
         renderApp();
         if (loggerOpen) renderLogger();
         showToast(settings.showImages ? '동작 이미지를 표시할게요' : '동작 이미지를 숨겼어요');
+      };
+      body.querySelector('#set-keep-awake').onchange = (e) => {
+        settings.keepAwake = !!e.target.checked;
+        saveSettings();
+        syncWakeLock();
+        showToast(settings.keepAwake ? '운동 중 화면을 계속 켜 둘게요' : '화면 꺼짐 방지를 껐어요');
+      };
+      body.querySelector('#json-export-btn').onclick = exportJsonBackup;
+      body.querySelector('#json-import-btn').onclick = () => {
+        const inp = document.getElementById('json-backup-input');
+        if (inp) { inp.value = ''; inp.click(); }
       };
       body.querySelector('#set-live-notif').onchange = (e) => {
         settings.liveNotif = !!e.target.checked;
@@ -1602,6 +1863,96 @@
       };
       body.querySelector('#csv-export-btn').onclick = exportCsv;
     });
+  }
+
+  function exportJsonBackup() {
+    const safeSettings = Object.assign({}, settings);
+    delete safeSettings.geminiKey;
+    const payload = {
+      app: 'IRONLOG',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      settings: safeSettings,
+      data: {},
+    };
+    const prefixes = [PFX_TPL, PFX_LOG, PFX_CUSTOM, PFX_FAV, PFX_DIET, PFX_DIET_FAV, PFX_BODY];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (prefixes.some(p => k.startsWith(p))) {
+        payload.data[k] = localStorage.getItem(k);
+      }
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ironlog-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`통합 백업 저장 완료 (${Object.keys(payload.data).length}개 항목)`);
+  }
+
+  function handleJsonBackupFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        if (!parsed || parsed.app !== 'IRONLOG' || typeof parsed.data !== 'object') {
+          showToast('올바른 IRONLOG 백업 JSON 파일이 아니에요');
+          return;
+        }
+        const keys = Object.keys(parsed.data);
+        const cntLogs = keys.filter(k => k.startsWith(PFX_LOG)).length;
+        const cntTpls = keys.filter(k => k.startsWith(PFX_TPL)).length;
+        const cntDiet = keys.filter(k => k.startsWith(PFX_DIET)).length;
+        const cntDFav = keys.filter(k => k.startsWith(PFX_DIET_FAV)).length;
+        const cntBody = keys.filter(k => k.startsWith(PFX_BODY)).length;
+        openSheet('통합 백업 복원', `
+          <p style="font-size:13.5px;line-height:1.55;margin:0 0 12px;">
+            아래 백업 데이터를 기기에 복원할까요?<br>
+            <span style="color:var(--quiet);font-size:12.5px;">기존 Gemini API 키는 그대로 유지됩니다.</span>
+          </p>
+          <div style="background:var(--fill);border-radius:12px;padding:12px;font-size:13px;line-height:1.7;margin-bottom:14px;">
+            운동 기록: <b>${cntLogs}회</b><br>
+            루틴 템플릿: <b>${cntTpls}개</b><br>
+            식단 기록: <b>${cntDiet}건</b> · 자주 먹는 식단: <b>${cntDFav}개</b><br>
+            체성분 기록: <b>${cntBody}일</b>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn block" id="jb-cancel">취소</button>
+            <button class="btn primary block" id="jb-apply">복원하기</button>
+          </div>
+        `, (sBody) => {
+          sBody.querySelector('#jb-cancel').onclick = closeSheet;
+          sBody.querySelector('#jb-apply').onclick = () => {
+            if (parsed.settings && typeof parsed.settings === 'object') {
+              const keepKey = settings.geminiKey || '';
+              settings = Object.assign(settings, parsed.settings);
+              settings.geminiKey = keepKey;
+              saveSettings();
+            }
+            const allowed = [PFX_TPL, PFX_LOG, PFX_CUSTOM, PFX_FAV, PFX_DIET, PFX_DIET_FAV, PFX_BODY];
+            let count = 0;
+            keys.forEach(k => {
+              if (allowed.some(p => k.startsWith(p)) && parsed.data[k] != null) {
+                localStorage.setItem(k, String(parsed.data[k]));
+                count++;
+              }
+            });
+            loadAll();
+            closeSheet();
+            renderApp();
+            if (loggerOpen) renderLogger();
+            showToast(`백업 복원 완료! (${count}개 항목)`);
+          };
+        });
+      } catch {
+        showToast('JSON 파일을 읽을 수 없어요');
+      }
+    };
+    reader.readAsText(file);
   }
 
   function exportCsv() {
@@ -2184,9 +2535,9 @@
       `;
     }).join('');
     return `
-      <div class="ex-count-line">
+      <div class="ex-count-line" style="align-items:center;">
         <span>검색 결과 ${list.length}종</span>
-        <span>${customExercises.length ? `직접 등록 ${customExercises.length}종` : '부위·기구 필터 조합 가능'}</span>
+        <button class="sort-btn" id="ex-sort-btn">정렬: ${getExSortDisplayLabel()}</button>
       </div>
       <div class="ex-list">
         ${rows || `<div class="empty-state">찾는 기구가 없나요?<br>우측 상단 <strong>+</strong> 버튼으로 바로 추가할 수 있어요.</div>`}
@@ -2201,6 +2552,8 @@
     wrap.querySelectorAll('[data-ex-detail]').forEach(b => {
       b.onclick = () => openExerciseDetail(b.dataset.exDetail);
     });
+    const exSortBtn = wrap.querySelector('#ex-sort-btn');
+    if (exSortBtn) exSortBtn.onclick = () => openExSortSheet();
     const clr = document.getElementById('ex-search-clear');
     if (clr) clr.classList.toggle('hidden', !exQuery);
   }
@@ -3310,6 +3663,8 @@
       };
       document.getElementById('ex-equip-select').onchange = (e) => { exEquip = e.target.value; renderApp(); };
       document.getElementById('ex-fav-toggle').onclick = () => { exFavOnly = !exFavOnly; renderApp(); };
+      const exSortBtnInit = document.getElementById('ex-sort-btn');
+      if (exSortBtnInit) exSortBtnInit.onclick = () => openExSortSheet();
       app.querySelectorAll('[data-part]').forEach(b => {
         b.onclick = () => { exFavOnly = false; exPart = b.dataset.part; renderApp(); };
       });
@@ -3402,6 +3757,14 @@
     if (file) handleCsvImport(file);
     e.target.value = '';
   };
+  const jsonBackupInp = document.getElementById('json-backup-input');
+  if (jsonBackupInp) {
+    jsonBackupInp.onchange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) handleJsonBackupFile(file);
+      e.target.value = '';
+    };
+  }
   document.getElementById('diet-cam-input').onchange = (e) => {
     const file = e.target.files && e.target.files[0];
     if (file) handleDietPhotoFile(file);
