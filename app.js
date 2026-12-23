@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 21;
-  const APP_VERSION_NAME = '1.1.19';
+  const APP_VERSION_CODE = 22;
+  const APP_VERSION_NAME = '1.1.20';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -3277,11 +3277,64 @@
     }).slice(0, 4);
   }
 
+  // ---- Gemini model fallback & friendly errors ----
+  const GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.8-flash'];
+  const GEMINI_RETRYABLE_STATUS = [404, 429, 500, 503];
+
+  function geminiHttpError(status, errTxt) {
+    let detail = errTxt || '';
+    try {
+      const j = JSON.parse(errTxt);
+      if (j && j.error) detail = j.error.message || j.error.status || errTxt;
+    } catch {}
+    detail = String(detail || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    const err = new Error(`API 오류 (${status})${detail ? `: ${detail}` : ''}`);
+    err.status = status;
+    return err;
+  }
+
+  function geminiFriendlyError(err) {
+    const status = err && err.status;
+    let msg = '';
+    if (status === 503 || status === 429) msg = '지금 AI 서버가 잠시 혼잡해요. 몇 초 후 다시 눌러 주세요';
+    else if (status === 400 || status === 401 || status === 403) msg = 'Gemini API 키나 설정이 올바르지 않아요. 설정에서 API 키를 확인해 주세요';
+    else if (status === 404) msg = '선택한 Gemini 모델을 찾을 수 없어요. 설정에서 다른 모델을 선택해 주세요';
+    else if (status === 500) msg = '지금 AI 서버에 일시적인 문제가 있어요. 몇 초 후 다시 눌러 주세요';
+    if (!msg) return err;
+    const out = new Error(msg);
+    out.status = status;
+    out.geminiFriendly = true;
+    return out;
+  }
+
+  async function callGeminiWithModelFallback(selectedModel, requestBuilder) {
+    const models = [];
+    [selectedModel || 'gemini-3.5-flash-lite', ...GEMINI_FALLBACK_MODELS].forEach(m => {
+      if (m && !models.includes(m)) models.push(m);
+    });
+    let lastErr = null;
+    for (let i = 0; i < models.length; i++) {
+      try {
+        return await requestBuilder(models[i]);
+      } catch (err) {
+        lastErr = err;
+        const status = err && err.status;
+        if (!GEMINI_RETRYABLE_STATUS.includes(status)) throw geminiFriendlyError(err);
+        if (i < models.length - 1) {
+          // 503/429(일시적 과부하)는 짧은 지터 백오프 후 백업 모델로 자동 전환
+          const base = (status === 503 || status === 429) ? 400 : 150;
+          const wait = base + Math.floor(Math.random() * 200);
+          await new Promise(r => setTimeout(r, wait));
+        }
+      }
+    }
+    throw geminiFriendlyError(lastErr);
+  }
+
   async function searchFoodWithGemini(query) {
     const apiKey = (settings.geminiKey || '').trim();
     if (!apiKey) throw new Error('NO_KEY');
-    const model = settings.geminiModel || 'gemini-3.5-flash-lite';
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const selectedModel = settings.geminiModel || 'gemini-3.5-flash-lite';
     const prompt = [
       '당신은 한국 프랜차이즈·가공식품의 공식 영양성분을 정확히 찾아 주는 영양 정보 검색 도우미입니다.',
       `음식 검색어: "${query}"`,
@@ -3292,7 +3345,10 @@
       '4) 자료를 못 찾았더라도 절대 빈 배열 []로 포기하지 말고, 가장 현실적인 영양성분 1~4개를 반드시 채워 답하세요. 음식이 아닌 입력일 때만 []로 답하세요.',
       '5) 응답은 위 형식의 유효한 JSON 배열만 출력하세요. kcal는 정수, carbs/protein/fat는 그램 숫자, name·serving·source는 문자열이어야 합니다.',
     ].join('\n');
-    const callGemini = async (useGrounding) => {
+    const textOf = (d) => (d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts || [])
+      .map(p => p.text || '').join('').trim();
+    const callGemini = async (model, useGrounding) => {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const payload = {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: useGrounding ? { temperature: 0.2 } : { responseMimeType: 'application/json', temperature: 0.2 },
@@ -3305,34 +3361,28 @@
       });
       if (!res.ok) {
         const errTxt = await res.text().catch(() => '');
-        let detail = errTxt;
-        try {
-          const j = JSON.parse(errTxt);
-          if (j && j.error) detail = j.error.message || j.error.status || errTxt;
-        } catch {}
-        detail = String(detail || '').replace(/\s+/g, ' ').trim().slice(0, 140);
-        const err = new Error(`API 오류 (${res.status})${detail ? `: ${detail}` : ''}`);
-        err.status = res.status;
-        throw err;
+        throw geminiHttpError(res.status, errTxt);
       }
       return await res.json();
     };
-    const textOf = (d) => (d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts || [])
-      .map(p => p.text || '').join('').trim();
-    let data = null;
-    try {
-      data = await callGemini(true);
-    } catch (err) {
-      // google_search 그라운딩이 400/403/404/429/5xx 등 어떤 이유로든 실패하면 도구 없는 일반 호출로 폴백
-      data = null;
-    }
-    let results = data ? parseNutritionCandidates(textOf(data)) : [];
-    if (!results.length) {
-      // 그라운딩 실패 또는 빈/해석 불가 응답 → tools 없이 responseMimeType:'application/json'으로 다시 요청
-      data = await callGemini(false); // 여기서도 실패하면 그 오류를 그대로 던짐
-      results = parseNutritionCandidates(textOf(data));
-    }
-    return results;
+    return await callGeminiWithModelFallback(selectedModel, async (model) => {
+      let data = null;
+      try {
+        data = await callGemini(model, true);
+      } catch (err) {
+        // 일시적 과부하(429/500/503)·모델 없음(404)은 백업 모델로 넘기고,
+        // 그 외(그라운딩 도구 미지원 등)는 도구 없는 일반 호출로 폴백
+        if (err && GEMINI_RETRYABLE_STATUS.includes(err.status)) throw err;
+        data = null;
+      }
+      let results = data ? parseNutritionCandidates(textOf(data)) : [];
+      if (!results.length) {
+        // 그라운딩 실패 또는 빈/해석 불가 응답 → tools 없이 responseMimeType:'application/json'으로 다시 요청
+        data = await callGemini(model, false); // 여기서도 실패하면 그 오류를 그대로 던져 다음 모델로 전환
+        results = parseNutritionCandidates(textOf(data));
+      }
+      return results;
+    });
   }
 
   async function searchFoodWithOpenFoodFacts(query) {
@@ -3410,11 +3460,13 @@
     const hasKey = !!(settings.geminiKey || '').trim();
     if (!q) return { results: [], note: '검색할 음식명을 입력해 주세요', noKey: !hasKey };
     let geminiErrMsg = '';
+    let geminiFriendly = false;
     if (hasKey) {
       try {
         const results = await searchFoodWithGemini(q);
         if (results.length) return { results, noKey: false };
       } catch (err) {
+        geminiFriendly = !!(err && err.geminiFriendly);
         geminiErrMsg = (err && err.message) ? String(err.message) : String(err || '알 수 없는 오류');
         if (geminiErrMsg === 'NO_KEY') geminiErrMsg = 'API 키 없음';
       }
@@ -3430,6 +3482,7 @@
       return { results: [], noKey: true, note: '프랜차이즈 공식 메뉴 검색은 설정에서 무료 Gemini API 키를 넣어 주세요' };
     }
     if (geminiErrMsg) {
+      if (geminiFriendly) return { results: [], noKey: false, note: geminiErrMsg };
       return { results: [], noKey: false, note: `Gemini 검색 오류 (${geminiErrMsg}). 설정의 API 키/모델을 확인하거나 직접 입력해 주세요` };
     }
     if (offErrMsg) {
@@ -3441,8 +3494,7 @@
   async function analyzeFoodPhotoWithGemini(base64Data, mimeType) {
     const apiKey = (settings.geminiKey || '').trim();
     if (!apiKey) throw new Error('NO_KEY');
-    const model = settings.geminiModel || 'gemini-3.5-flash-lite';
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const selectedModel = settings.geminiModel || 'gemini-3.5-flash-lite';
     const prompt = [
       '당신은 한국 음식과 헬스 식단에 정확한 영양 분석가입니다.',
       '첨부된 사진 속 음식의 종류와 대략적인 양(그릇/접시 크기 기준)을 파악하고, 각 항목의 칼로리와 탄수화물·단백질·지방(g)을 추정해 반드시 아래 JSON 형식으로만 답하세요.',
@@ -3450,32 +3502,36 @@
       '음식이 보이지 않으면 items를 빈 배열로 두고 note에 이유를 적으세요.',
     ].join('\n');
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: mimeType, data: base64Data } },
-          ],
-        }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.2,
-        },
-      }),
+    const parsed = await callGeminiWithModelFallback(selectedModel, async (model) => {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: mimeType, data: base64Data } },
+            ],
+          }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.2,
+          },
+        }),
+      });
+      if (!res.ok) {
+        const errTxt = await res.text().catch(() => '');
+        throw geminiHttpError(res.status, errTxt);
+      }
+      const data = await res.json();
+      const rawText = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts || [])
+        .map(p => p.text || '').join('').trim();
+      const clean = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
+      const p = safeParse(clean, null);
+      if (!p || !Array.isArray(p.items)) throw new Error('응답 형식을 해석하지 못했어요');
+      return p;
     });
-    if (!res.ok) {
-      const errTxt = await res.text().catch(() => '');
-      throw new Error(`API 오류 (${res.status}): ${errTxt.slice(0, 140)}`);
-    }
-    const data = await res.json();
-    const rawText = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts || [])
-      .map(p => p.text || '').join('').trim();
-    const clean = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
-    const parsed = safeParse(clean, null);
-    if (!parsed || !Array.isArray(parsed.items)) throw new Error('응답 형식을 해석하지 못했어요');
     return {
       mealName: parsed.mealName || '사진 식단',
       note: parsed.note || '',
@@ -4512,8 +4568,7 @@
     updateCoachSendingUI();
 
     try {
-      const model = settings.geminiModel || 'gemini-3.5-flash-lite';
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const selectedModel = settings.geminiModel || 'gemini-3.5-flash-lite';
       const ctxStr = buildCoachUserContext();
       const hist = coachMessages.filter(m => m.role === 'user' || m.role === 'model').slice(-20);
       const contents = [];
@@ -4534,29 +4589,29 @@
         contents,
         generationConfig: { temperature: 0.6 },
       };
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+      const reply = await callGeminiWithModelFallback(selectedModel, async (model) => {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const errTxt = await res.text().catch(() => '');
+          throw geminiHttpError(res.status, errTxt);
+        }
+        const data = await res.json();
+        const text = ((data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [])
+          .map(p => p.text || '').join('').trim();
+        if (!text) throw new Error('빈 응답을 받았어요');
+        return text;
       });
-      if (!res.ok) {
-        const errTxt = await res.text().catch(() => '');
-        let detail = errTxt;
-        try {
-          const j = JSON.parse(errTxt);
-          if (j && j.error) detail = j.error.message || j.error.status || errTxt;
-        } catch {}
-        detail = String(detail || '').replace(/\s+/g, ' ').trim().slice(0, 140);
-        throw new Error(`API 오류 (${res.status})${detail ? `: ${detail}` : ''}`);
-      }
-      const data = await res.json();
-      const reply = ((data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [])
-        .map(p => p.text || '').join('').trim();
-      if (!reply) throw new Error('빈 응답을 받았어요');
       coachMessages.push({ role: 'model', text: reply, ts: Date.now() });
       saveCoachChat();
     } catch (err) {
-      coachErrorMsg = `아이언쌤 답변을 가져오지 못했어요: ${(err && err.message) || '네트워크 오류'}`;
+      coachErrorMsg = (err && err.geminiFriendly)
+        ? err.message
+        : `아이언쌤 답변을 가져오지 못했어요: ${(err && err.message) || '네트워크 오류'}`;
     } finally {
       coachSending = false;
       renderCoachChat();

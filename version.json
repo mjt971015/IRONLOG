@@ -1,6 +1,6 @@
 {
-  "versionCode": 21,
-  "versionName": "1.1.19",
+  "versionCode": 22,
+  "versionName": "1.1.20",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "이너체스트 짐80 앞으로 미는 궤적 해부학 일러스트 추가, 업데이트 링크 캐시 우회"
+  "notes": "긴 토스트 화면 잘림 수정, Gemini 503 혼잡 시 백업 모델 자동 전환"
 }
