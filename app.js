@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 11;
-  const APP_VERSION_NAME = '1.1.9';
+  const APP_VERSION_CODE = 12;
+  const APP_VERSION_NAME = '1.1.10';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -134,9 +134,39 @@
           playTone(ctx, 880, t + off + 0.105, 0.14, { type: 'triangle', gain: 0.07, attack: 0.004 });
         });
       } else {
-        // 세트 체크: A5 → D6 짧게 톡 튀어 오르는 팝 (~0.09초)
-        playTone(ctx, 880, t, 0.09, { type: 'triangle', gain: 0.16, attack: 0.004, toFreq: 1174.66, sweep: 0.055 });
-        playTone(ctx, 880, t, 0.07, { type: 'sine', gain: 0.07, attack: 0.004, toFreq: 1174.66, sweep: 0.05 });
+        // 세트 체크: 묵직한 저음 "쿵" 락인 사운드 (~0.11초)
+        // 몸통: 사인 + 따뜻한 트라이앵글, 185Hz → 82Hz로 빠르게 떨어지는 저역 펀치
+        [['sine', 0.28], ['triangle', 0.10]].forEach(([type, peak]) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(185, t);
+          osc.frequency.exponentialRampToValueAtTime(82, t + 0.085);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(peak, t + 0.004);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.105);
+          osc.connect(g);
+          g.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.12);
+        });
+        // 기계식 클릭 트랜지언트: 320Hz → 140Hz 짧은 버스트 (~0.015초), 로우패스 600Hz로 부드럽게
+        const clk = ctx.createOscillator();
+        const clkG = ctx.createGain();
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(600, t);
+        clk.type = 'triangle';
+        clk.frequency.setValueAtTime(320, t);
+        clk.frequency.exponentialRampToValueAtTime(140, t + 0.015);
+        clkG.gain.setValueAtTime(0.0001, t);
+        clkG.gain.exponentialRampToValueAtTime(0.09, t + 0.002);
+        clkG.gain.exponentialRampToValueAtTime(0.0001, t + 0.015);
+        clk.connect(lp);
+        lp.connect(clkG);
+        clkG.connect(ctx.destination);
+        clk.start(t);
+        clk.stop(t + 0.03);
       }
     } catch {}
   }
@@ -757,12 +787,8 @@
       const numSets = prev.length ? Math.min(Math.max(prev.length, 3), 5) : 3;
       const sets = [];
       for (let i = 0; i < numSets; i++) {
-        sets.push({
-          type: 'N',
-          w: prev[i] ? String(prev[i].w || '') : '',
-          r: prev[i] ? String(prev[i].r || '') : '',
-          done: false,
-        });
+        // 이전 기록은 '이전' 열에만 표시한다. 현재 세트 입력값은 비워 두고 placeholder(0)만 보여 준다.
+        sets.push({ type: 'N', w: '', r: '', done: false });
       }
       return { id, note: '', sets };
     });
@@ -1021,8 +1047,8 @@
           <div class="set-row ${s.done ? 'done' : ''}" data-ex="${exIdx}" data-set="${sIdx}">
             <button class="set-type-btn ${s.type}" data-act="type" title="세트 유형 선택">${label}</button>
             <div class="set-prev">${esc(prevTxt)}</div>
-            <input class="set-input" type="number" step="0.5" inputmode="decimal" data-field="w" value="${esc(s.w)}" placeholder="${p ? esc(p.w) : '0'}">
-            <input class="set-input" type="${isTime ? 'text' : 'number'}" step="1" inputmode="${isTime ? 'text' : 'numeric'}" data-field="r" value="${esc(s.r)}" placeholder="${p ? esc(p.r) : '0'}">
+            <input class="set-input" type="number" step="0.5" inputmode="decimal" data-field="w" value="${esc(s.w)}" placeholder="0">
+            <input class="set-input" type="${isTime ? 'text' : 'number'}" step="1" inputmode="${isTime ? 'text' : 'numeric'}" data-field="r" value="${esc(s.r)}" placeholder="0">
             <button class="set-rpe-btn ${s.rpe ? 'has-val' : ''}" data-act="rpe" title="RPE 선택">${s.rpe ? esc(s.rpe) : '-'}</button>
             <div class="set-check-wrap">
               <button class="set-check-btn" data-act="done" aria-label="세트 완료">${glyph('check', 'glyph-sm')}</button>
@@ -1115,10 +1141,10 @@
           ids.forEach(id => {
             const prev = getPrevSets(id);
             const n = prev.length ? Math.min(Math.max(prev.length, 3), 5) : 3;
-            const sets = Array.from({ length: n }, (_, i) => ({
+            const sets = Array.from({ length: n }, () => ({
               type: 'N',
-              w: prev[i] ? String(prev[i].w || '') : '',
-              r: prev[i] ? String(prev[i].r || '') : '',
+              w: '',
+              r: '',
               done: false,
             }));
             activeWorkout.exercises.push({ id, note: '', sets });
@@ -1301,14 +1327,7 @@
         });
         row.querySelector('[data-act="done"]').onclick = () => {
           s.done = !s.done;
-          if (s.done && !s.w) {
-            const p = getPrevSets(item.id)[sIdx];
-            if (p && p.w) s.w = String(p.w);
-          }
-          if (s.done && !s.r) {
-            const p = getPrevSets(item.id)[sIdx];
-            if (p && p.r) s.r = String(p.r);
-          }
+          // 빈 값은 이전 기록으로 채우지 않는다. 그대로 두면 완료 저장 시 0으로 처리된다.
           saveActive();
           if (s.done) {
             let prRes = null;
@@ -1757,7 +1776,7 @@
           activeWorkout.exercises.push({
             id: exId,
             note: '',
-            sets: Array.from({ length: n }, (_, i) => ({ type: 'N', w: prev[i] ? String(prev[i].w || '') : '', r: prev[i] ? String(prev[i].r || '') : '', done: false })),
+            sets: Array.from({ length: n }, () => ({ type: 'N', w: '', r: '', done: false })),
           });
           saveActive();
           closeSheet();

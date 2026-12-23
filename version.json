@@ -1,6 +1,6 @@
 {
-  "versionCode": 11,
-  "versionName": "1.1.9",
+  "versionCode": 12,
+  "versionName": "1.1.10",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "세트 체크·PR·휴식 종료 효과음, 세트 체크 진동 설정"
+  "notes": "이전 기록은 이전 열에만 표시, 묵직한 저음 세트 체크 효과음"
 }
