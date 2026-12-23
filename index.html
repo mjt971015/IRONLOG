@@ -588,10 +588,10 @@ input:focus, select:focus, textarea:focus {
   background: color-mix(in srgb, var(--card) 92%, transparent);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
   box-shadow: 0 -1px 0 rgb(0 0 0 / .06);
 }
 .nav-btn {
@@ -602,9 +602,10 @@ input:focus, select:focus, textarea:focus {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   color: var(--quiet);
+  white-space: nowrap;
 }
 .nav-btn.active { color: var(--text); }
 
@@ -993,6 +994,309 @@ input:focus, select:focus, textarea:focus {
   transform: rotate(45deg);
 }
 .hidden { display: none !important; }
+
+/* Diet Tab */
+.diet-date-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.diet-date-label {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.diet-hero-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+.diet-kcal-big {
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+.diet-kcal-goal {
+  font-size: 13px;
+  opacity: .78;
+  margin-top: 4px;
+}
+.diet-kcal-track {
+  margin-top: 12px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / .18);
+  overflow: hidden;
+}
+.diet-kcal-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #F59E0B, #FB923C);
+  transition: width .25s ease;
+}
+.diet-kcal-fill.over {
+  background: linear-gradient(90deg, #F87171, #EF4444);
+}
+.macro-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-top: 14px;
+}
+.macro-box {
+  background: rgb(255 255 255 / .09);
+  border-radius: 12px;
+  padding: 9px 10px;
+}
+.macro-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 11px;
+  opacity: .84;
+}
+.macro-val {
+  font-size: 15px;
+  font-weight: 750;
+  margin-top: 3px;
+}
+.macro-val span {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: .72;
+}
+.macro-mini-track {
+  margin-top: 6px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / .18);
+  overflow: hidden;
+}
+.macro-mini-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+.macro-mini-fill.c { background: #60A5FA; }
+.macro-mini-fill.p { background: #FB923C; }
+.macro-mini-fill.f { background: #FBBF24; }
+
+.diet-action-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.diet-key-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-top: 10px;
+}
+.meal-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--card);
+  border-radius: 16px;
+  padding: 12px;
+  margin-bottom: 10px;
+  box-shadow: var(--card-shadow);
+  width: 100%;
+  text-align: left;
+}
+.meal-thumb {
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--sunken);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--quiet);
+  font-size: 24px;
+}
+.meal-info { flex: 1; min-width: 0; }
+.meal-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.meal-name {
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meal-kcal {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--orange, #EA580C);
+  flex-shrink: 0;
+}
+@media (prefers-color-scheme: dark) {
+  .meal-kcal { color: #FB923C; }
+}
+.meal-sub {
+  font-size: 12px;
+  color: var(--quiet);
+  margin-top: 3px;
+}
+.meal-macros {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.meal-photo-preview {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: 14px;
+  margin-bottom: 12px;
+  background: var(--sunken);
+}
+.diet-item-card {
+  background: var(--sunken);
+  border-radius: 12px;
+  padding: 10px;
+  margin-bottom: 8px;
+}
+.diet-item-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+.diet-item-grid label {
+  display: block;
+  font-size: 10.5px;
+  color: var(--quiet);
+  margin-bottom: 2px;
+  font-weight: 600;
+}
+.diet-item-grid input {
+  width: 100%;
+  padding: 6px 7px;
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 13px;
+  font-weight: 650;
+  text-align: right;
+  color: var(--text);
+  border: 1px solid rgb(0 0 0 / .08);
+}
+@media (prefers-color-scheme: dark) {
+  .diet-item-grid input { border-color: rgb(255 255 255 / .12); }
+}
+.diet-fav-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.diet-fav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--sunken);
+}
+.diet-fav-main {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.diet-fav-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.diet-fav-sub {
+  font-size: 11.5px;
+  color: var(--quiet);
+  margin-top: 2px;
+}
+.calc-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.calc-result-box {
+  background: var(--sunken);
+  border-radius: 14px;
+  padding: 12px;
+  margin: 12px 0;
+}
+.calc-result-kcal {
+  font-size: 24px;
+  font-weight: 800;
+  color: #EA580C;
+  letter-spacing: -0.02em;
+}
+@media (prefers-color-scheme: dark) {
+  .calc-result-kcal { color: #FB923C; }
+}
+.body-entry-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+.setting-divider {
+  border: none;
+  border-top: 1px solid rgb(0 0 0 / .09);
+  margin: 18px 0;
+}
+@media (prefers-color-scheme: dark) {
+  .setting-divider { border-top-color: rgb(255 255 255 / .12); }
+}
+.diet-spinner {
+  width: 34px;
+  height: 34px;
+  border: 3px solid var(--sunken);
+  border-top-color: #EA580C;
+  border-radius: 50%;
+  animation: diet-spin .8s linear infinite;
+  margin: 0 auto 12px;
+}
+.mtype-chip {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+  transition: transform .12s ease, box-shadow .12s ease, opacity .12s ease;
+}
+.mtype-chip.dragging {
+  transform: scale(1.09);
+  box-shadow: 0 6px 16px rgb(234 88 12 / .35);
+  outline: 2px solid #EA580C;
+  opacity: .92;
+  z-index: 20;
+  position: relative;
+}
+.mtype-chip.drag-over {
+  outline: 2px dashed #FB923C;
+  outline-offset: 2px;
+}
+@keyframes diet-spin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -1034,6 +1338,16 @@ input:focus, select:focus, textarea:focus {
     <svg class="glyph" aria-hidden="true"><use href="#glyph-dumbbell"></use></svg>
     <span>운동 기구</span>
   </button>
+  <button class="nav-btn" data-tab="diet">
+    <svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 3v7a3 3 0 0 0 3 3v8"/>
+      <path d="M7 3v6"/>
+      <path d="M10 3v7a3 3 0 0 1-3 3"/>
+      <path d="M16 3v18"/>
+      <path d="M16 3c2.5 0 4 2.2 4 5.5S18.5 13 16 13"/>
+    </svg>
+    <span>식단</span>
+  </button>
   <button class="nav-btn" data-tab="stats">
     <svg class="glyph" aria-hidden="true"><use href="#glyph-chart-bar"></use></svg>
     <span>통계</span>
@@ -1046,6 +1360,8 @@ input:focus, select:focus, textarea:focus {
 <div id="sheet-root"></div>
 <div id="toast" class="toast hidden"></div>
 <input type="file" id="csv-file-input" accept=".csv,text/csv" class="hidden">
+<input type="file" id="diet-cam-input" accept="image/*" capture="environment" class="hidden">
+<input type="file" id="diet-gal-input" accept="image/*" class="hidden">
 
 <script src="exercises.js"></script>
 <script src="visuals.js"></script>

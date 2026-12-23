@@ -9,6 +9,9 @@
   const PFX_LOG = 'wt_log_';
   const PFX_CUSTOM = 'wt_custom_';
   const PFX_FAV = 'wt_fav_';
+  const PFX_DIET = 'wt_diet_';
+  const PFX_DIET_FAV = 'wt_dietfav_';
+  const PFX_BODY = 'wt_body_';
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
@@ -29,12 +32,29 @@
   let statSelectedEx = null;
 
   // Data caches loaded from localStorage
-  let settings = { unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true };
+  const DEFAULT_MEAL_TYPES = ['아침', '점심', '저녁', '간식'];
+  let settings = {
+    unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true,
+    geminiKey: '', geminiModel: 'gemini-3.5-flash-lite',
+    dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
+    mealTypes: ['아침', '점심', '저녁', '간식'],
+    customMealTypes: [],
+  };
   let customExercises = [];
   let favSet = new Set();
   let templates = [];
   let logs = [];
+  let dietLogs = [];
+  let dietFavs = [];
+  let bodyLogs = [];
+  let dietDate = localDateKey(Date.now());
   let activeWorkout = null;
+
+  function localDateKey(ts) {
+    const d = new Date(ts);
+    const pad = x => String(x).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
 
   // ---- Utility Helpers ----
   function uid(prefix) {
@@ -134,17 +154,33 @@
 
   // ---- Load & Save ----
   function loadAll() {
-    settings = { unit: 'kg', restSec: 90, autoRest: true, showImages: true };
+    settings = {
+      unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true,
+      geminiKey: '', geminiModel: 'gemini-3.5-flash-lite',
+      dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
+      mealTypes: DEFAULT_MEAL_TYPES.slice(),
+      customMealTypes: [],
+    };
     const sRaw = localStorage.getItem(KEY_SETTINGS);
     if (sRaw) {
       const parsed = safeParse(sRaw, null);
-      if (parsed && typeof parsed === 'object') settings = Object.assign(settings, parsed);
+      if (parsed && typeof parsed === 'object') {
+        settings = Object.assign(settings, parsed);
+        settings.dietGoals = Object.assign({ kcal: 2400, carbs: 280, protein: 160, fat: 70 }, parsed.dietGoals || {});
+        if (!Array.isArray(settings.customMealTypes)) settings.customMealTypes = [];
+        if (!Array.isArray(settings.mealTypes) || !settings.mealTypes.length) {
+          settings.mealTypes = DEFAULT_MEAL_TYPES.concat(settings.customMealTypes.filter(t => t && !DEFAULT_MEAL_TYPES.includes(t)));
+        }
+      }
     }
 
     customExercises = [];
     favSet = new Set();
     const userTpls = [];
     logs = [];
+    dietLogs = [];
+    dietFavs = [];
+    bodyLogs = [];
 
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
@@ -160,11 +196,23 @@
       } else if (k.startsWith(PFX_LOG)) {
         const obj = safeParse(localStorage.getItem(k), null);
         if (obj && obj.id) logs.push(obj);
+      } else if (k.startsWith(PFX_DIET)) {
+        const obj = safeParse(localStorage.getItem(k), null);
+        if (obj && obj.id) dietLogs.push(obj);
+      } else if (k.startsWith(PFX_DIET_FAV)) {
+        const obj = safeParse(localStorage.getItem(k), null);
+        if (obj && obj.id) dietFavs.push(obj);
+      } else if (k.startsWith(PFX_BODY)) {
+        const obj = safeParse(localStorage.getItem(k), null);
+        if (obj && obj.dateKey) bodyLogs.push(obj);
       }
     }
 
     customExercises.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     logs.sort((a, b) => (b.endedAt || b.startedAt || 0) - (a.endedAt || a.startedAt || 0));
+    dietLogs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    dietFavs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    bodyLogs.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
 
     const deletedDefaults = new Set(safeParse(localStorage.getItem(KEY_TPL_DELETED) || '[]', []));
     const mergedTpls = [];
@@ -1287,20 +1335,22 @@
   // ---- Settings & Strong CSV Import/Export ----
   function openSettingsSheet() {
     openSheet('설정 & Strong 데이터', `
-      <div class="field">
+      <div class="field" style="margin-bottom:0;">
         <label>무게 단위</label>
         <div style="display:flex;gap:8px;">
           <button class="btn block ${settings.unit === 'kg' ? 'primary' : ''}" id="set-kg">kg</button>
           <button class="btn block ${settings.unit === 'lb' ? 'primary' : ''}" id="set-lb">lb</button>
         </div>
       </div>
-      <div class="field">
+      <hr class="setting-divider">
+      <div class="field" style="margin-bottom:0;">
         <label>기본 휴식 타이머 (초)</label>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           ${[45, 60, 90, 120, 180].map(s => `<button class="chip in-sheet ${settings.restSec === s ? 'active' : ''}" data-rest-set="${s}">${s}초</button>`).join('')}
         </div>
       </div>
-      <div class="field">
+      <hr class="setting-divider">
+      <div class="field" style="margin-bottom:0;">
         <label>화면 표시</label>
         <label class="chk-row" for="set-show-images">
           <div>
@@ -1317,7 +1367,33 @@
           <input type="checkbox" class="chk-box" id="set-live-notif" ${settings.liveNotif !== false ? 'checked' : ''}>
         </label>
       </div>
-      <div style="margin:20px 0 10px;font-size:13.5px;font-weight:700;">Strong 앱 데이터 연동</div>
+      <hr class="setting-divider">
+      <div class="field" style="margin-bottom:0;">
+        <label>식단 목표</label>
+        <button class="btn block" id="set-diet-goal-btn">목표 칼로리 계산기</button>
+      </div>
+      <hr class="setting-divider">
+      <div style="margin:0 0 8px;font-size:13.5px;font-weight:700;">AI 식단 분석 (Gemini API)</div>
+      <p style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin:0 0 10px;">
+        Google AI Studio 무료 API 키를 넣으면 음식 사진 촬영·등록 즉시 종류·양·칼로리·탄단지를 자동 분석해요. 키는 이 기기 안에만 저장됩니다.
+      </p>
+      <div class="field" style="margin-bottom:10px;">
+        <label for="set-gemini-key">Gemini API 키</label>
+        <div style="display:flex;gap:6px;">
+          <input type="password" class="input" id="set-gemini-key" placeholder="AIza... 키 붙여넣기" value="${esc(settings.geminiKey || '')}" style="flex:1;">
+          <button class="btn" id="set-gemini-save" style="flex-shrink:0;">저장</button>
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:0;">
+        <label for="set-gemini-model">분석 모델 (무료 티어 지원)</label>
+        <select class="select" id="set-gemini-model">
+          <option value="gemini-3.5-flash-lite" ${(settings.geminiModel || 'gemini-3.5-flash-lite') === 'gemini-3.5-flash-lite' ? 'selected' : ''}>Gemini 3.5 Flash-Lite (기본 · 빠름)</option>
+          <option value="gemini-3.8-flash" ${settings.geminiModel === 'gemini-3.8-flash' ? 'selected' : ''}>Gemini 3.8 Flash (정밀 분석)</option>
+          <option value="gemini-2.5-flash-lite" ${settings.geminiModel === 'gemini-2.5-flash-lite' ? 'selected' : ''}>Gemini 2.5 Flash-Lite (초경량)</option>
+        </select>
+      </div>
+      <hr class="setting-divider">
+      <div style="margin:0 0 8px;font-size:13.5px;font-weight:700;">Strong 앱 데이터 연동</div>
       <p style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin:0 0 12px;">
         Strong 앱 설정 → Export Strong Data로 뽑은 CSV 파일을 가져오면 기존 운동 기록이 그대로 들어와요. 등록되지 않은 운동은 자동으로 추가됩니다.
       </p>
@@ -1350,6 +1426,18 @@
           closeActiveNotification();
           showToast('상단 알림창 표시를 껐어요');
         }
+      };
+      body.querySelector('#set-diet-goal-btn').onclick = openDietGoalSheet;
+      body.querySelector('#set-gemini-save').onclick = () => {
+        settings.geminiKey = body.querySelector('#set-gemini-key').value.trim();
+        saveSettings();
+        renderApp();
+        showToast(settings.geminiKey ? 'Gemini API 키를 저장했어요!' : 'API 키를 비웠어요');
+      };
+      body.querySelector('#set-gemini-model').onchange = (e) => {
+        settings.geminiModel = e.target.value;
+        saveSettings();
+        showToast('분석 모델을 변경했어요');
       };
       body.querySelector('#merge-dup-btn').onclick = () => {
         const res = mergeDuplicateExercises(false);
@@ -2011,9 +2099,962 @@
       </div>
 
       <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
+          <h2 class="sec-title">체중 & 칼로리 주간 추이</h2>
+          <span style="font-size:11.5px;color:var(--quiet);">최근 7일</span>
+        </div>
+        <div class="body-entry-row">
+          <div>
+            <label style="display:block;font-size:11px;color:var(--quiet);margin-bottom:3px;font-weight:600;">오늘 체중(kg)</label>
+            <input type="number" step="0.1" class="input" id="stat-bw-input" placeholder="예: 75.5" value="${todayBodyVal()}" style="padding:8px 10px;font-size:14px;">
+          </div>
+          <div>
+            <label style="display:block;font-size:11px;color:var(--quiet);margin-bottom:3px;font-weight:600;">골격근량(선택)</label>
+            <input type="number" step="0.1" class="input" id="stat-smm-input" placeholder="예: 35.2" value="${todaySmmVal()}" style="padding:8px 10px;font-size:14px;">
+          </div>
+          <button class="btn primary" id="stat-bw-save" style="min-height:38px;padding:0 14px;">기록</button>
+        </div>
+        <div class="chart-wrap" style="height:200px;">${buildWeightKcalChartSvg()}</div>
+        <div style="display:flex;gap:12px;font-size:11.5px;color:var(--quiet);margin-top:6px;">
+          <span>■ 섭취 칼로리(kcal)</span>
+          <span style="color:#FB923C;">● 체중(kg)</span>
+          <span>-- 목표(${fmtVol((settings.dietGoals || {}).kcal || 2400)})</span>
+        </div>
+      </div>
+
+      <div class="card">
         <h2 class="sec-title" style="margin-bottom:12px;">부위별 작업 세트</h2>
         ${balanceHtml}
       </div>
+    `;
+  }
+
+  function saveBodyLog(dateKey, weight, smm) {
+    const entry = {
+      dateKey,
+      weight: weight > 0 ? Math.round(weight * 10) / 10 : null,
+      smm: smm > 0 ? Math.round(smm * 10) / 10 : null,
+      updatedAt: Date.now(),
+    };
+    localStorage.setItem(PFX_BODY + dateKey, JSON.stringify(entry));
+    const idx = bodyLogs.findIndex(b => b.dateKey === dateKey);
+    if (idx >= 0) bodyLogs[idx] = entry;
+    else bodyLogs.push(entry);
+    bodyLogs.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  }
+  function todayBodyVal() {
+    const found = bodyLogs.find(b => b.dateKey === localDateKey(Date.now()));
+    return found && found.weight ? String(found.weight) : '';
+  }
+  function todaySmmVal() {
+    const found = bodyLogs.find(b => b.dateKey === localDateKey(Date.now()));
+    return found && found.smm ? String(found.smm) : '';
+  }
+  function buildWeightKcalChartSvg() {
+    const today = localDateKey(Date.now());
+    const days = [];
+    for (let i = -6; i <= 0; i++) {
+      const dk = shiftDateKey(today, i);
+      const kcal = dietLogs.filter(m => m.dateKey === dk).reduce((s, m) => s + calcMealTotals(m.items).kcal, 0);
+      const bwObj = bodyLogs.find(b => b.dateKey === dk);
+      const parts = dk.split('-');
+      days.push({ dk, label: `${Number(parts[1])}/${Number(parts[2])}`, kcal, weight: bwObj && bwObj.weight ? bwObj.weight : null });
+    }
+    const goalKcal = (settings.dietGoals && settings.dietGoals.kcal) || 2400;
+    const hasAny = days.some(d => d.kcal > 0 || d.weight != null);
+    if (!hasAny) {
+      return `<div class="empty-state" style="padding:46px 12px;font-size:13px;">식단이나 오늘 체중을 기록하면 주간 변화 그래프가 자동으로 그려져요.</div>`;
+    }
+    const W = 340, H = 190, pl = 38, pr = 34, pt = 18, pb = 28;
+    const cw = W - pl - pr, ch = H - pt - pb;
+    const maxK = Math.max(goalKcal * 1.15, ...days.map(d => d.kcal), 1000);
+    const wVals = days.filter(d => d.weight != null).map(d => d.weight);
+    const minW = wVals.length ? Math.floor(Math.min(...wVals) - 1) : 60;
+    const maxW = wVals.length ? Math.ceil(Math.max(...wVals) + 1) : 80;
+    const wRange = Math.max(1, maxW - minW);
+    const stepX = cw / days.length;
+    const barW = Math.min(22, stepX * 0.56);
+    const goalY = pt + ch - (goalKcal / maxK) * ch;
+
+    const bars = days.map((d, i) => {
+      const cx = pl + stepX * i + stepX / 2;
+      const bh = Math.max(0, (d.kcal / maxK) * ch);
+      const by = pt + ch - bh;
+      const color = d.kcal > goalKcal ? 'rgba(239,68,68,.55)' : 'rgba(96,165,250,.55)';
+      return `${d.kcal > 0 ? `<rect x="${(cx - barW / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="5" fill="${color}"/>` : ''}
+        <text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="currentColor" opacity=".6">${d.label}</text>`;
+    }).join('');
+
+    const pts = [];
+    days.forEach((d, i) => {
+      if (d.weight == null) return;
+      const cx = pl + stepX * i + stepX / 2;
+      const cy = pt + ch - ((d.weight - minW) / wRange) * ch;
+      pts.push({ cx, cy, val: d.weight });
+    });
+    const linePath = pts.length > 1 ? `<polyline points="${pts.map(p => `${p.cx.toFixed(1)},${p.cy.toFixed(1)}`).join(' ')}" fill="none" stroke="#FB923C" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>` : '';
+    const dots = pts.map(p => `<circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="4" fill="#FB923C"/><text x="${p.cx.toFixed(1)}" y="${Math.max(12, p.cy - 8).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#FB923C">${p.val}</text>`).join('');
+
+    return `
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:100%;overflow:visible;">
+        <line x1="${pl}" y1="${goalY.toFixed(1)}" x2="${W - pr}" y2="${goalY.toFixed(1)}" stroke="currentColor" opacity=".32" stroke-dasharray="4 4" stroke-width="1"/>
+        <text x="${pl - 4}" y="${(pt + 4).toFixed(1)}" text-anchor="end" font-size="9.5" fill="currentColor" opacity=".5">${Math.round(maxK)}</text>
+        <text x="${pl - 4}" y="${(pt + ch).toFixed(1)}" text-anchor="end" font-size="9.5" fill="currentColor" opacity=".5">0</text>
+        ${wVals.length ? `<text x="${W - pr + 4}" y="${(pt + 4).toFixed(1)}" text-anchor="start" font-size="9.5" fill="#FB923C" opacity=".8">${maxW}</text><text x="${W - pr + 4}" y="${(pt + ch).toFixed(1)}" text-anchor="start" font-size="9.5" fill="#FB923C" opacity=".8">${minW}</text>` : ''}
+        ${bars}
+        ${linePath}
+        ${dots}
+      </svg>
+    `;
+  }
+
+  // ---- Diet Tab & Gemini Vision Analyzer ----
+  function saveDietFav(fav) {
+    localStorage.setItem(PFX_DIET_FAV + fav.id, JSON.stringify(fav));
+    const idx = dietFavs.findIndex(x => x.id === fav.id);
+    if (idx >= 0) dietFavs[idx] = fav;
+    else dietFavs.unshift(fav);
+    dietFavs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  }
+  function deleteDietFav(id) {
+    localStorage.removeItem(PFX_DIET_FAV + id);
+    dietFavs = dietFavs.filter(x => x.id !== id);
+  }
+  function saveDietLog(entry) {
+    localStorage.setItem(PFX_DIET + entry.id, JSON.stringify(entry));
+    const idx = dietLogs.findIndex(x => x.id === entry.id);
+    if (idx >= 0) dietLogs[idx] = entry;
+    else dietLogs.unshift(entry);
+    dietLogs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  }
+  function deleteDietLog(id) {
+    localStorage.removeItem(PFX_DIET + id);
+    dietLogs = dietLogs.filter(x => x.id !== id);
+  }
+  function mealTypeByHour(h) {
+    if (h >= 5 && h < 11) return '아침';
+    if (h >= 11 && h < 16) return '점심';
+    if (h >= 16 && h < 21) return '저녁';
+    return '간식';
+  }
+  function shiftDateKey(key, deltaDays) {
+    const parts = key.split('-').map(Number);
+    const d = new Date(parts[0], parts[1] - 1, parts[2] + deltaDays);
+    return localDateKey(d.getTime());
+  }
+  function formatDietDateLabel(key) {
+    const today = localDateKey(Date.now());
+    const parts = key.split('-').map(Number);
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    const w = ['일', '월', '화', '수', '목', '금', '토'][d.getDay()];
+    const md = `${parts[1]}/${parts[2]}(${w})`;
+    if (key === today) return `오늘 · ${md}`;
+    if (key === shiftDateKey(today, -1)) return `어제 · ${md}`;
+    return md;
+  }
+  function calcMealTotals(items) {
+    return (items || []).reduce((acc, it) => ({
+      kcal: Math.round(acc.kcal + (Number(it.kcal) || 0)),
+      carbs: Math.round((acc.carbs + (Number(it.carbs) || 0)) * 10) / 10,
+      protein: Math.round((acc.protein + (Number(it.protein) || 0)) * 10) / 10,
+      fat: Math.round((acc.fat + (Number(it.fat) || 0)) * 10) / 10,
+    }), { kcal: 0, carbs: 0, protein: 0, fat: 0 });
+  }
+  function resizeFoodImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('파일을 읽지 못했어요'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('이미지 형식을 확인해 주세요'));
+        img.onload = () => {
+          const make = (maxDim, quality) => {
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            c.getContext('2d').drawImage(img, 0, 0, w, h);
+            return c.toDataURL('image/jpeg', quality);
+          };
+          const fullUrl = make(1024, 0.8);
+          const thumbUrl = make(320, 0.72);
+          resolve({
+            fullBase64: fullUrl.split(',')[1],
+            thumbDataUrl: thumbUrl,
+            mimeType: 'image/jpeg',
+          });
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  async function analyzeFoodPhotoWithGemini(base64Data, mimeType) {
+    const apiKey = (settings.geminiKey || '').trim();
+    if (!apiKey) throw new Error('NO_KEY');
+    const model = settings.geminiModel || 'gemini-3.5-flash-lite';
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const prompt = [
+      '당신은 한국 음식과 헬스 식단에 정확한 영양 분석가입니다.',
+      '첨부된 사진 속 음식의 종류와 대략적인 양(그릇/접시 크기 기준)을 파악하고, 각 항목의 칼로리와 탄수화물·단백질·지방(g)을 추정해 반드시 아래 JSON 형식으로만 답하세요.',
+      '{"mealName":"전체 메뉴 요약(한국어)","note":"양 추정 기준 1줄","items":[{"name":"음식명","amount":"예: 1공기(210g)","kcal":300,"carbs":65,"protein":6,"fat":1}]}',
+      '음식이 보이지 않으면 items를 빈 배열로 두고 note에 이유를 적으세요.',
+    ].join('\n');
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: mimeType, data: base64Data } },
+          ],
+        }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.2,
+        },
+      }),
+    });
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => '');
+      throw new Error(`API 오류 (${res.status}): ${errTxt.slice(0, 140)}`);
+    }
+    const data = await res.json();
+    const rawText = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts || [])
+      .map(p => p.text || '').join('').trim();
+    const clean = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
+    const parsed = safeParse(clean, null);
+    if (!parsed || !Array.isArray(parsed.items)) throw new Error('응답 형식을 해석하지 못했어요');
+    return {
+      mealName: parsed.mealName || '사진 식단',
+      note: parsed.note || '',
+      items: parsed.items.map(it => ({
+        name: String(it.name || '음식'),
+        amount: String(it.amount || '1인분'),
+        kcal: Math.max(0, Math.round(Number(it.kcal) || 0)),
+        carbs: Math.max(0, Math.round((Number(it.carbs) || 0) * 10) / 10),
+        protein: Math.max(0, Math.round((Number(it.protein) || 0) * 10) / 10),
+        fat: Math.max(0, Math.round((Number(it.fat) || 0) * 10) / 10),
+      })),
+    };
+  }
+
+  async function handleDietPhotoFile(file) {
+    if (!file) return;
+    if (!(settings.geminiKey || '').trim()) {
+      let thumb = '';
+      try { thumb = (await resizeFoodImage(file)).thumbDataUrl; } catch {}
+      openDietKeyHelpSheet(thumb);
+      return;
+    }
+    openSheet('AI 사진 분석 중…', `
+      <div style="text-align:center;padding:28px 10px;">
+        <div class="diet-spinner"></div>
+        <div style="font-size:15px;font-weight:700;">음식 종류와 양을 분석하고 있어요</div>
+        <div style="font-size:12.5px;color:var(--quiet);margin-top:6px;">보통 3~6초 정도 걸려요</div>
+      </div>
+    `);
+    try {
+      const img = await resizeFoodImage(file);
+      const ai = await analyzeFoodPhotoWithGemini(img.fullBase64, img.mimeType);
+      const now = new Date();
+      openDietReviewSheet({
+        id: null,
+        dateKey: dietDate,
+        timeStr: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+        mealType: mealTypeByHour(now.getHours()),
+        mealName: ai.mealName,
+        note: ai.note,
+        photo: img.thumbDataUrl,
+        items: ai.items.length ? ai.items : [{ name: '직접 입력', amount: '1인분', kcal: 0, carbs: 0, protein: 0, fat: 0 }],
+      });
+    } catch (err) {
+      openSheet('분석에 실패했어요', `
+        <p style="font-size:13.5px;color:var(--quiet);line-height:1.5;margin:0 0 14px;">${esc(err && err.message || '네트워크 또는 API 키를 확인해 주세요.')}</p>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <button class="btn primary block" id="diet-fail-set">설정에서 API 키 확인하기</button>
+          <button class="btn block" id="diet-fail-manual">직접 입력으로 기록하기</button>
+        </div>
+      `, (body) => {
+        body.querySelector('#diet-fail-set').onclick = openSettingsSheet;
+        body.querySelector('#diet-fail-manual').onclick = () => openDietManualDraft('');
+      });
+    }
+  }
+
+  function openDietManualDraft(photo) {
+    const now = new Date();
+    openDietReviewSheet({
+      id: null,
+      dateKey: dietDate,
+      timeStr: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+      mealType: mealTypeByHour(now.getHours()),
+      mealName: '',
+      note: '',
+      photo: photo || '',
+      items: [{ name: '', amount: '1인분', kcal: 0, carbs: 0, protein: 0, fat: 0 }],
+    });
+  }
+
+  function openDietKeyHelpSheet(previewPhoto) {
+    openSheet('Gemini API 키가 필요해요', `
+      ${previewPhoto ? `<img class="meal-photo-preview" src="${previewPhoto}" alt="선택한 음식 사진">` : ''}
+      <p style="font-size:13.5px;color:var(--quiet);line-height:1.55;margin:0 0 14px;">
+        실제 AI 사진 분석을 쓰려면 <b>Google AI Studio 무료 API 키</b>를 <b>설정 → AI 식단 분석</b>에 한 번만 넣어 두시면 돼요.
+        <br>지금은 아래 <b>예시 분석 결과</b>로 화면과 수정·저장 흐름을 먼저 체험해 보실 수 있어요!
+      </p>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button class="btn accent block" id="dk-demo-btn">✨ 예시 분석 결과 미리보기</button>
+        <button class="btn primary block" id="dk-set-btn">설정에서 API 키 입력하기</button>
+        <button class="btn block" id="dk-manual-btn">키 없이 직접 입력하기</button>
+      </div>
+    `, (body) => {
+      body.querySelector('#dk-demo-btn').onclick = () => {
+        const now = new Date();
+        openDietReviewSheet({
+          id: null,
+          dateKey: dietDate,
+          timeStr: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+          mealType: mealTypeByHour(now.getHours()),
+          mealName: '닭가슴살 현미밥 정식 (예시)',
+          note: 'AI 예시: 현미밥 1공기(210g), 구운 닭가슴살 150g, 계란후라이 2개 기준 추정',
+          photo: previewPhoto || '',
+          items: [
+            { name: '현미밥', amount: '1공기 (210g)', kcal: 320, carbs: 69, protein: 6.5, fat: 1.5 },
+            { name: '닭가슴살 구이', amount: '150g', kcal: 248, carbs: 0, protein: 46.5, fat: 5.4 },
+            { name: '계란후라이', amount: '2개', kcal: 180, carbs: 1, protein: 12.6, fat: 13.8 },
+            { name: '브로콜리 데침', amount: '1접시 (80g)', kcal: 28, carbs: 5.2, protein: 2.3, fat: 0.3 },
+          ],
+        });
+      };
+      body.querySelector('#dk-set-btn').onclick = openSettingsSheet;
+      body.querySelector('#dk-manual-btn').onclick = () => openDietManualDraft(previewPhoto || '');
+    });
+  }
+
+  function openDietReviewSheet(draft) {
+    const isEdit = !!draft.id;
+    let addingMealType = false;
+    let savingFav = false;
+    const ensureMealTypes = () => {
+      if (!Array.isArray(settings.mealTypes) || !settings.mealTypes.length) {
+        settings.mealTypes = DEFAULT_MEAL_TYPES.slice();
+      }
+      return settings.mealTypes;
+    };
+    const draw = () => {
+      const tot = calcMealTotals(draft.items);
+      const types = ensureMealTypes();
+      if (draft.mealType && !types.includes(draft.mealType)) {
+        types.push(draft.mealType);
+      }
+      if (!draft.mealType && types.length) draft.mealType = types[0];
+      openSheet(isEdit ? '식단 수정' : '식단 분석 결과 확인', `
+        ${draft.photo ? `<img class="meal-photo-preview" src="${draft.photo}" alt="음식 사진">` : ''}
+        ${draft.note ? `<div style="font-size:12px;color:var(--quiet);background:var(--sunken);border-radius:10px;padding:8px 10px;margin-bottom:10px;line-height:1.45;">💡 ${esc(draft.note)}</div>` : ''}
+        <div class="field" style="margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
+            <label style="margin:0;">식사 구분</label>
+            <span style="font-size:11px;color:var(--quiet);">길게 눌러 순서 변경</span>
+          </div>
+          <div id="dr-mtype-list" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            ${types.map((t, idx) => `<button class="chip in-sheet mtype-chip ${draft.mealType === t ? 'active' : ''}" data-mtype="${esc(t)}" data-mtype-idx="${idx}">${esc(t)}</button>`).join('')}
+            <button class="chip in-sheet" id="dr-mtype-plus" aria-label="식사 구분 추가" style="padding:0 12px;font-weight:800;font-size:16px;">+</button>
+          </div>
+          ${addingMealType ? `
+            <div style="display:flex;gap:6px;margin-top:8px;">
+              <input type="text" class="input" id="dr-mtype-input" placeholder="예: 운동 전, 운동 후, 야식" maxlength="12" style="flex:1;padding:8px 10px;font-size:13.5px;">
+              <button class="btn primary" id="dr-mtype-add" style="padding:0 14px;min-height:38px;flex-shrink:0;">추가</button>
+              <button class="btn" id="dr-mtype-cancel" style="padding:0 12px;min-height:38px;flex-shrink:0;">취소</button>
+            </div>
+          ` : ''}
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0 8px;">
+          <div style="font-size:13px;font-weight:750;">음식 항목 (${draft.items.length}개)</div>
+          <div style="font-size:13px;font-weight:800;color:#EA580C;" id="dr-total-live">${fmtVol(tot.kcal)} kcal · 탄 ${fmtNum(tot.carbs)} · 단 ${fmtNum(tot.protein)} · 지 ${fmtNum(tot.fat)}</div>
+        </div>
+        <div id="dr-items-wrap">
+          ${draft.items.map((it, i) => `
+            <div class="diet-item-card" data-item-idx="${i}">
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input type="text" class="input" style="padding:7px 9px;font-size:13.5px;flex:1.2;" data-f="name" data-i="${i}" placeholder="음식명" value="${esc(it.name)}">
+                <input type="text" class="input" style="padding:7px 9px;font-size:12.5px;flex:0.8;" data-f="amount" data-i="${i}" placeholder="양 (예: 150g)" value="${esc(it.amount)}">
+                ${draft.items.length > 1 ? `<button class="icon-btn fill" style="width:30px;height:30px;flex-shrink:0;" data-del-item="${i}" aria-label="항목 삭제">×</button>` : ''}
+              </div>
+              <div class="diet-item-grid">
+                <div><label>kcal</label><input type="number" step="1" data-f="kcal" data-i="${i}" value="${Number(it.kcal) || 0}"></div>
+                <div><label>탄(g)</label><input type="number" step="0.1" data-f="carbs" data-i="${i}" value="${Number(it.carbs) || 0}"></div>
+                <div><label>단(g)</label><input type="number" step="0.1" data-f="protein" data-i="${i}" value="${Number(it.protein) || 0}"></div>
+                <div><label>지(g)</label><input type="number" step="0.1" data-f="fat" data-i="${i}" value="${Number(it.fat) || 0}"></div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+        <button class="btn block" id="dr-add-item" style="margin-bottom:10px;">+ 음식 항목 추가</button>
+        <div style="display:flex;gap:8px;margin-bottom:10px;">
+          ${isEdit ? `<button class="btn danger" id="dr-del-meal" style="flex:0 0 88px;">삭제</button>` : ''}
+          <button class="btn primary block" id="dr-save-meal">${isEdit ? '수정 저장' : '식단에 기록하기'}</button>
+        </div>
+        ${savingFav ? `
+          <div style="background:var(--sunken);border-radius:12px;padding:10px;margin-bottom:10px;">
+            <label for="dr-fav-name" style="display:block;font-size:12px;font-weight:700;color:var(--quiet);margin-bottom:6px;">자주 먹는 식단 이름</label>
+            <input type="text" class="input" id="dr-fav-name" placeholder="예: 닭가슴살 볶음밥" value="${esc((draft.mealName || '').trim() || draft.items.map(x => x.name).filter(Boolean).slice(0, 2).join(', '))}" style="margin-bottom:8px;">
+            <div style="display:flex;gap:6px;">
+              <button class="btn block" id="dr-fav-cancel">취소</button>
+              <button class="btn accent block" id="dr-fav-confirm">저장</button>
+            </div>
+          </div>
+        ` : `<button class="btn accent block" id="dr-save-fav">자주 먹는 식단에 저장</button>`}
+        <button class="btn danger block" id="dr-del-mtype" style="margin-top:8px;">선택한 식사 구분 삭제 (${esc(draft.mealType || '')})</button>
+      `, (body) => {
+        const refreshTotal = () => {
+          const t = calcMealTotals(draft.items);
+          const el = body.querySelector('#dr-total-live');
+          if (el) el.textContent = `${fmtVol(t.kcal)} kcal · 탄 ${fmtNum(t.carbs)} · 단 ${fmtNum(t.protein)} · 지 ${fmtNum(t.fat)}`;
+        };
+        // Bulletproof long-press drag reorder for Android touch & desktop mouse
+        let dragFromIdx = null;
+        let dragOverIdx = null;
+        let holdTimer = null;
+        let isDragging = false;
+        let suppressClick = false;
+        let startX = 0, startY = 0;
+        const mtypeList = body.querySelector('#dr-mtype-list');
+        const allChips = () => Array.from(mtypeList.querySelectorAll('.mtype-chip'));
+        const clearDragVisuals = () => {
+          allChips().forEach(el => el.classList.remove('dragging', 'drag-over'));
+        };
+        const findChipAtPoint = (x, y) => {
+          const chips = allChips();
+          for (let i = 0; i < chips.length; i++) {
+            const r = chips[i].getBoundingClientRect();
+            if (x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4) {
+              return Number(chips[i].dataset.mtypeIdx);
+            }
+          }
+          return null;
+        };
+        const updateOver = (x, y) => {
+          const overIdx = findChipAtPoint(x, y);
+          allChips().forEach(el => el.classList.remove('drag-over'));
+          if (overIdx != null) {
+            dragOverIdx = overIdx;
+            if (overIdx !== dragFromIdx) {
+              const targetEl = mtypeList.querySelector(`[data-mtype-idx="${overIdx}"]`);
+              if (targetEl) targetEl.classList.add('drag-over');
+            }
+          }
+        };
+        const startHold = (b, x, y) => {
+          const idx = Number(b.dataset.mtypeIdx);
+          startX = x; startY = y;
+          clearTimeout(holdTimer);
+          isDragging = false;
+          holdTimer = setTimeout(() => {
+            isDragging = true;
+            suppressClick = true;
+            dragFromIdx = idx;
+            dragOverIdx = idx;
+            b.classList.add('dragging');
+            if (navigator.vibrate) try { navigator.vibrate(25); } catch {}
+          }, 260);
+        };
+        const finishDrag = () => {
+          clearTimeout(holdTimer);
+          if (!isDragging) return;
+          isDragging = false;
+          clearDragVisuals();
+          if (dragFromIdx != null && dragOverIdx != null && dragFromIdx !== dragOverIdx) {
+            const arr = ensureMealTypes();
+            const moved = arr.splice(dragFromIdx, 1)[0];
+            arr.splice(dragOverIdx, 0, moved);
+            settings.mealTypes = arr;
+            saveSettings();
+            draw();
+            showToast('식사 구분 순서를 바꿨어요!');
+          }
+          dragFromIdx = null;
+          dragOverIdx = null;
+        };
+        allChips().forEach(b => {
+          b.addEventListener('contextmenu', (e) => e.preventDefault());
+          b.onclick = () => {
+            if (suppressClick) { suppressClick = false; return; }
+            draft.mealType = b.dataset.mtype;
+            draw();
+          };
+          b.addEventListener('touchstart', (e) => {
+            if (!e.touches || !e.touches.length) return;
+            const t = e.touches[0];
+            startHold(b, t.clientX, t.clientY);
+          }, { passive: true });
+          b.addEventListener('touchmove', (e) => {
+            if (!e.touches || !e.touches.length) return;
+            const t = e.touches[0];
+            if (!isDragging) {
+              if (Math.hypot(t.clientX - startX, t.clientY - startY) > 10) clearTimeout(holdTimer);
+              return;
+            }
+            e.preventDefault();
+            updateOver(t.clientX, t.clientY);
+          }, { passive: false });
+          b.addEventListener('touchend', finishDrag);
+          b.addEventListener('touchcancel', () => { clearTimeout(holdTimer); isDragging = false; clearDragVisuals(); });
+          b.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return;
+            startHold(b, e.clientX, e.clientY);
+            const onMove = (ev) => {
+              if (!isDragging) {
+                if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 10) clearTimeout(holdTimer);
+                return;
+              }
+              updateOver(ev.clientX, ev.clientY);
+            };
+            const onUp = () => {
+              window.removeEventListener('mousemove', onMove);
+              window.removeEventListener('mouseup', onUp);
+              finishDrag();
+            };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+          });
+        });
+        body.querySelector('#dr-mtype-plus').onclick = () => {
+          addingMealType = !addingMealType;
+          draw();
+          if (addingMealType) setTimeout(() => { const el = document.getElementById('dr-mtype-input'); if (el) el.focus(); }, 30);
+        };
+        const mCancel = body.querySelector('#dr-mtype-cancel');
+        if (mCancel) mCancel.onclick = () => { addingMealType = false; draw(); };
+        const mAdd = body.querySelector('#dr-mtype-add');
+        if (mAdd) {
+          const doAdd = () => {
+            const inp = body.querySelector('#dr-mtype-input');
+            const val = (inp && inp.value || '').trim();
+            if (!val) { showToast('추가할 식사 구분 이름을 입력해 주세요'); return; }
+            const arr = ensureMealTypes();
+            if (!arr.includes(val)) {
+              arr.push(val);
+              settings.mealTypes = arr;
+              saveSettings();
+            }
+            draft.mealType = val;
+            addingMealType = false;
+            draw();
+            showToast(`"${val}" 구분을 추가했어요!`);
+          };
+          mAdd.onclick = doAdd;
+          const inp = body.querySelector('#dr-mtype-input');
+          if (inp) inp.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); doAdd(); } };
+        }
+        const delMtypeBtn = body.querySelector('#dr-del-mtype');
+        if (delMtypeBtn) delMtypeBtn.onclick = () => {
+          const arr = ensureMealTypes();
+          if (arr.length <= 1) { showToast('최소 1개의 식사 구분은 남아 있어야 해요'); return; }
+          const target = draft.mealType;
+          const idx = arr.indexOf(target);
+          if (idx < 0) return;
+          arr.splice(idx, 1);
+          settings.mealTypes = arr;
+          saveSettings();
+          draft.mealType = arr[Math.max(0, idx - 1)] || arr[0];
+          draw();
+          showToast(`"${target}" 구분을 삭제했어요`);
+        };
+        const drName = body.querySelector('#dr-name');
+        if (drName) drName.oninput = (e) => { draft.mealName = e.target.value; };
+        body.querySelectorAll('[data-f]').forEach(inp => {
+          const f = inp.dataset.f;
+          if (f !== 'name' && f !== 'amount') {
+            inp.addEventListener('focus', (e) => {
+              if (e.target.value === '0') e.target.value = '';
+            });
+            inp.addEventListener('blur', (e) => {
+              if (e.target.value.trim() === '') e.target.value = '0';
+            });
+          }
+          inp.oninput = (e) => {
+            const idx = Number(inp.dataset.i);
+            if (f === 'name' || f === 'amount') draft.items[idx][f] = e.target.value;
+            else {
+              draft.items[idx][f] = Math.max(0, Number(e.target.value) || 0);
+              refreshTotal();
+            }
+          };
+        });
+        body.querySelectorAll('[data-del-item]').forEach(b => {
+          b.onclick = () => { draft.items.splice(Number(b.dataset.delItem), 1); draw(); };
+        });
+        body.querySelector('#dr-add-item').onclick = () => {
+          draft.items.push({ name: '', amount: '1인분', kcal: 0, carbs: 0, protein: 0, fat: 0 });
+          draw();
+        };
+        const favBtn = body.querySelector('#dr-save-fav');
+        if (favBtn) favBtn.onclick = () => {
+          const cleaned = draft.items.filter(it => (it.name || '').trim() || Number(it.kcal) > 0);
+          if (!cleaned.length) { showToast('먼저 음식 이름이나 칼로리를 입력해 주세요'); return; }
+          savingFav = true;
+          draw();
+          setTimeout(() => { const el = document.getElementById('dr-fav-name'); if (el) el.focus(); }, 30);
+        };
+        const favCancel = body.querySelector('#dr-fav-cancel');
+        if (favCancel) favCancel.onclick = () => { savingFav = false; draw(); };
+        const favConfirm = body.querySelector('#dr-fav-confirm');
+        if (favConfirm) {
+          const doSaveFav = () => {
+            const cleaned = draft.items.filter(it => (it.name || '').trim() || Number(it.kcal) > 0);
+            if (!cleaned.length) { showToast('먼저 음식 이름이나 칼로리를 입력해 주세요'); return; }
+            const inp = body.querySelector('#dr-fav-name');
+            const name = (inp && inp.value || '').trim() || cleaned.map(x => x.name).filter(Boolean).slice(0, 2).join(', ') || '자주 먹는 식단';
+            draft.mealName = name;
+            saveDietFav({
+              id: uid('dfav_'),
+              mealName: name,
+              mealType: draft.mealType || '간식',
+              items: JSON.parse(JSON.stringify(cleaned)),
+              createdAt: Date.now(),
+            });
+            savingFav = false;
+            renderApp();
+            draw();
+            showToast(`"${name}"을 자주 먹는 식단에 저장했어요!`);
+          };
+          favConfirm.onclick = doSaveFav;
+          const inp = body.querySelector('#dr-fav-name');
+          if (inp) inp.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); doSaveFav(); } };
+        }
+        const delBtn = body.querySelector('#dr-del-meal');
+        if (delBtn) delBtn.onclick = () => {
+          deleteDietLog(draft.id);
+          closeSheet();
+          renderApp();
+          showToast('식단 기록을 삭제했어요');
+        };
+        body.querySelector('#dr-save-meal').onclick = () => {
+          const cleaned = draft.items.filter(it => (it.name || '').trim() || Number(it.kcal) > 0);
+          if (!cleaned.length) { showToast('음식 이름이나 칼로리를 입력해 주세요'); return; }
+          const entry = {
+            id: draft.id || uid('diet_'),
+            dateKey: draft.dateKey || dietDate,
+            timeStr: draft.timeStr || '12:00',
+            mealType: draft.mealType || '점심',
+            mealName: (draft.mealName || '').trim() || cleaned.map(x => x.name).filter(Boolean).slice(0, 2).join(', ') || '식단',
+            note: draft.note || '',
+            photo: draft.photo || '',
+            items: cleaned,
+            createdAt: draft.createdAt || Date.now(),
+          };
+          saveDietLog(entry);
+          closeSheet();
+          renderApp();
+          showToast(isEdit ? '식단을 수정했어요' : '식단을 기록했어요!');
+        };
+      });
+    };
+    draw();
+  }
+
+  function getWeeklyWorkoutAvg() {
+    const cutoff = Date.now() - 28 * 86400000;
+    const recent = logs.filter(l => (l.endedAt || l.startedAt || 0) >= cutoff).length;
+    return recent > 0 ? Math.round((recent / 4) * 10) / 10 : 0;
+  }
+  function calcMacroTargets(p) {
+    const w = Number(p.weight) || 0;
+    const h = Number(p.height) || 0;
+    const age = Number(p.age) || 28;
+    const smm = Number(p.smm) || 0;
+    const tw = Number(p.targetWeight) || w;
+    const tsmm = Number(p.targetSmm) || 0;
+    const act = Number(p.activity) || 1.55;
+    if (w <= 0 || h <= 0) return null;
+
+    // If skeletal muscle mass is provided, use Katch-McArdle estimate via LBM
+    let bmr = 0;
+    let method = 'Mifflin-St Jeor (키·체중 기준)';
+    if (smm > 0) {
+      const lbm = Math.min(w * 0.92, Math.max(w * 0.52, smm / 0.56));
+      bmr = 370 + 21.6 * lbm;
+      method = 'Katch-McArdle (골격근량 반영)';
+    } else {
+      bmr = 10 * w + 6.25 * h - 5 * age + (p.sex === 'F' ? -161 : 5);
+    }
+    const tdee = Math.round(bmr * act);
+    const dw = tw - w;
+    const ds = smm > 0 && tsmm > 0 ? tsmm - smm : 0;
+    let delta = 0;
+    let modeLabel = '유지';
+    if (dw <= -0.5 && ds >= 0.3) { delta = -200; modeLabel = '린매스/리컴프 (감량+근육)'; }
+    else if (dw <= -0.5) { delta = -400; modeLabel = '체지방 감량'; }
+    else if (dw >= 0.5 || ds >= 0.5) { delta = 280; modeLabel = '근성장/증량'; }
+    const kcal = Math.max(1200, Math.round((tdee + delta) / 10) * 10);
+    const proMult = delta < 0 ? 2.2 : 2.0;
+    const protein = Math.round((smm > 0 ? Math.max(w * 1.8, smm * 4.4) : w * proMult));
+    const fat = Math.max(Math.round(w * 0.7), Math.round((kcal * 0.25) / 9));
+    const carbs = Math.max(50, Math.round((kcal - protein * 4 - fat * 9) / 4));
+    return { bmr: Math.round(bmr), tdee, kcal, carbs, protein, fat, method, modeLabel, delta };
+  }
+
+  function openDietGoalSheet() {
+    const g = settings.dietGoals || { kcal: 2400, carbs: 280, protein: 160, fat: 70 };
+    const autoAvg = getWeeklyWorkoutAvg();
+    const defaultAct = autoAvg >= 5 ? 1.725 : autoAvg >= 3 ? 1.55 : autoAvg >= 1 ? 1.375 : 1.2;
+    const lastBw = bodyLogs.length ? bodyLogs[bodyLogs.length - 1] : null;
+    const p = Object.assign({
+      sex: 'M', age: 29, height: '', weight: lastBw && lastBw.weight ? lastBw.weight : '',
+      smm: lastBw && lastBw.smm ? lastBw.smm : '', targetWeight: '', targetSmm: '', activity: defaultAct,
+    }, settings.bodyProfile || {});
+
+    const draw = () => {
+      const calc = calcMacroTargets(p);
+      openSheet('목표 칼로리 계산기 & 설정', `
+        <div style="font-size:13px;font-weight:750;margin-bottom:8px;">체성분·목표 기반 자동 계산</div>
+        ${autoAvg > 0 ? `<div style="font-size:11.5px;color:var(--quiet);margin-bottom:10px;">최근 4주 운동 기록 평균 주 ${autoAvg}회 기준으로 활동량을 자동 추천했어요.</div>` : ''}
+        <div class="field" style="margin-bottom:8px;">
+          <label>성별 / 만 나이</label>
+          <div style="display:flex;gap:8px;">
+            <button class="btn ${p.sex === 'M' ? 'primary' : ''}" id="bp-sex-m" style="flex:1;min-height:38px;">남</button>
+            <button class="btn ${p.sex === 'F' ? 'primary' : ''}" id="bp-sex-f" style="flex:1;min-height:38px;">여</button>
+            <input type="number" class="input" id="bp-age" placeholder="나이" value="${esc(p.age)}" style="width:92px;text-align:right;padding:8px 10px;">
+          </div>
+        </div>
+        <div class="calc-grid-2">
+          <div class="field" style="margin-bottom:8px;"><label>키 (cm)</label><input type="number" step="0.1" class="input" id="bp-h" placeholder="예: 178" value="${esc(p.height)}"></div>
+          <div class="field" style="margin-bottom:8px;"><label>현재 체중 (kg)</label><input type="number" step="0.1" class="input" id="bp-w" placeholder="예: 76" value="${esc(p.weight)}"></div>
+        </div>
+        <div class="field" style="margin-bottom:8px;"><label>현재 골격근량 (kg, 선택)</label><input type="number" step="0.1" class="input" id="bp-smm" placeholder="예: 35" value="${esc(p.smm)}"></div>
+        <div class="calc-grid-2">
+          <div class="field" style="margin-bottom:8px;"><label>목표 체중 (kg)</label><input type="number" step="0.1" class="input" id="bp-tw" placeholder="예: 72" value="${esc(p.targetWeight)}"></div>
+          <div class="field" style="margin-bottom:8px;"><label>목표 골격근량 (선택)</label><input type="number" step="0.1" class="input" id="bp-tsmm" placeholder="예: 36" value="${esc(p.targetSmm)}"></div>
+        </div>
+        <div class="field" style="margin-bottom:8px;">
+          <label>활동량 (운동 빈도)</label>
+          <select class="select" id="bp-act">
+            <option value="1.2" ${Number(p.activity) === 1.2 ? 'selected' : ''}>거의 안 함 (좌식 생활)</option>
+            <option value="1.375" ${Number(p.activity) === 1.375 ? 'selected' : ''}>가벼움 (주 1~2회 운동)</option>
+            <option value="1.55" ${Number(p.activity) === 1.55 ? 'selected' : ''}>보통 (주 3~4회 운동)</option>
+            <option value="1.725" ${Number(p.activity) === 1.725 ? 'selected' : ''}>활발함 (주 5~6회 운동)</option>
+            <option value="1.9" ${Number(p.activity) === 1.9 ? 'selected' : ''}>매우 활발함 (매일 고강도)</option>
+          </select>
+        </div>
+        <div class="calc-result-box" id="bp-result-wrap">
+          ${calc ? `
+            <div style="font-size:11.5px;color:var(--quiet);margin-bottom:4px;">${esc(calc.modeLabel)} · ${esc(calc.method)}</div>
+            <div class="calc-result-kcal">하루 ${fmtVol(calc.kcal)} kcal</div>
+            <div style="font-size:12.5px;color:var(--quiet);margin-top:4px;">기초대사 ${fmtVol(calc.bmr)} · 유지 ${fmtVol(calc.tdee)} kcal</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+              <span class="tag blue">탄수화물 ${calc.carbs}g</span>
+              <span class="tag orange">단백질 ${calc.protein}g</span>
+              <span class="tag amber">지방 ${calc.fat}g</span>
+            </div>
+            <button class="btn primary block" id="bp-apply-btn" style="margin-top:10px;">이 계산 결과로 목표 저장</button>
+          ` : `<div style="font-size:12.5px;color:var(--quiet);">키와 현재 체중을 입력하면 하루 권장 칼로리·탄단지를 바로 계산해 드려요.</div>`}
+        </div>
+        <hr class="setting-divider">
+        <div style="font-size:13px;font-weight:750;margin-bottom:8px;">직접 입력해서 저장</div>
+        <div class="calc-grid-2">
+          <div class="field" style="margin-bottom:8px;"><label>목표 칼로리 (kcal)</label><input type="number" class="input" id="dg-kcal" value="${g.kcal}"></div>
+          <div class="field" style="margin-bottom:8px;"><label>탄수화물 (g)</label><input type="number" class="input" id="dg-carbs" value="${g.carbs}"></div>
+          <div class="field" style="margin-bottom:8px;"><label>단백질 (g)</label><input type="number" class="input" id="dg-protein" value="${g.protein}"></div>
+          <div class="field" style="margin-bottom:8px;"><label>지방 (g)</label><input type="number" class="input" id="dg-fat" value="${g.fat}"></div>
+        </div>
+        <button class="btn block" id="dg-save">직접 입력값 저장</button>
+      `, (body) => {
+        const updateCalcBox = () => {
+          const c = calcMacroTargets(p);
+          const wrap = body.querySelector('#bp-result-wrap');
+          if (!wrap) return;
+          if (!c) {
+            wrap.innerHTML = `<div style="font-size:12.5px;color:var(--quiet);">키와 현재 체중을 입력하면 하루 권장 칼로리·탄단지를 바로 계산해 드려요.</div>`;
+            return;
+          }
+          wrap.innerHTML = `
+            <div style="font-size:11.5px;color:var(--quiet);margin-bottom:4px;">${esc(c.modeLabel)} · ${esc(c.method)}</div>
+            <div class="calc-result-kcal">하루 ${fmtVol(c.kcal)} kcal</div>
+            <div style="font-size:12.5px;color:var(--quiet);margin-top:4px;">기초대사 ${fmtVol(c.bmr)} · 유지 ${fmtVol(c.tdee)} kcal</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+              <span class="tag blue">탄수화물 ${c.carbs}g</span>
+              <span class="tag orange">단백질 ${c.protein}g</span>
+              <span class="tag amber">지방 ${c.fat}g</span>
+            </div>
+            <button class="btn primary block" id="bp-apply-btn" style="margin-top:10px;">이 계산 결과로 목표 저장</button>
+          `;
+          wrap.querySelector('#bp-apply-btn').onclick = () => {
+            settings.bodyProfile = Object.assign({}, p);
+            settings.dietGoals = { kcal: c.kcal, carbs: c.carbs, protein: c.protein, fat: c.fat };
+            saveSettings();
+            if (Number(p.weight) > 0) saveBodyLog(localDateKey(Date.now()), Number(p.weight), Number(p.smm) || 0);
+            closeSheet();
+            renderApp();
+            showToast(`목표를 하루 ${fmtVol(c.kcal)} kcal로 저장했어요!`);
+          };
+        };
+        body.querySelector('#bp-sex-m').onclick = () => { p.sex = 'M'; draw(); };
+        body.querySelector('#bp-sex-f').onclick = () => { p.sex = 'F'; draw(); };
+        const bind = (id, key) => {
+          const el = body.querySelector(id);
+          if (el) el.oninput = (e) => { p[key] = e.target.value; updateCalcBox(); };
+        };
+        bind('#bp-age', 'age'); bind('#bp-h', 'height'); bind('#bp-w', 'weight');
+        bind('#bp-smm', 'smm'); bind('#bp-tw', 'targetWeight'); bind('#bp-tsmm', 'targetSmm');
+        body.querySelector('#bp-act').onchange = (e) => { p.activity = Number(e.target.value); updateCalcBox(); };
+        const applyBtn = body.querySelector('#bp-apply-btn');
+        if (applyBtn) applyBtn.onclick = () => {
+          const c = calcMacroTargets(p);
+          if (!c) return;
+          settings.bodyProfile = Object.assign({}, p);
+          settings.dietGoals = { kcal: c.kcal, carbs: c.carbs, protein: c.protein, fat: c.fat };
+          saveSettings();
+          if (Number(p.weight) > 0) saveBodyLog(localDateKey(Date.now()), Number(p.weight), Number(p.smm) || 0);
+          closeSheet();
+          renderApp();
+          showToast(`목표를 하루 ${fmtVol(c.kcal)} kcal로 저장했어요!`);
+        };
+        body.querySelector('#dg-save').onclick = () => {
+          settings.dietGoals = {
+            kcal: Math.max(500, Math.round(Number(body.querySelector('#dg-kcal').value) || 2400)),
+            carbs: Math.max(0, Math.round(Number(body.querySelector('#dg-carbs').value) || 280)),
+            protein: Math.max(0, Math.round(Number(body.querySelector('#dg-protein').value) || 160)),
+            fat: Math.max(0, Math.round(Number(body.querySelector('#dg-fat').value) || 70)),
+          };
+          saveSettings();
+          closeSheet();
+          renderApp();
+          showToast('일일 식단 목표를 저장했어요');
+        };
+      });
+    };
+    draw();
+  }
+
+  function renderDietTab() {
+    const dayMeals = dietLogs.filter(m => m.dateKey === dietDate);
+    const dayTotals = dayMeals.reduce((acc, m) => {
+      const t = calcMealTotals(m.items);
+      return {
+        kcal: acc.kcal + t.kcal,
+        carbs: Math.round((acc.carbs + t.carbs) * 10) / 10,
+        protein: Math.round((acc.protein + t.protein) * 10) / 10,
+        fat: Math.round((acc.fat + t.fat) * 10) / 10,
+      };
+    }, { kcal: 0, carbs: 0, protein: 0, fat: 0 });
+    const goals = settings.dietGoals || { kcal: 2400, carbs: 280, protein: 160, fat: 70 };
+    const kPct = Math.min(100, Math.round((dayTotals.kcal / Math.max(1, goals.kcal)) * 100));
+    const kOver = dayTotals.kcal > goals.kcal;
+    const remain = goals.kcal - dayTotals.kcal;
+    const hasKey = !!(settings.geminiKey || '').trim();
+    const pct = (v, g) => Math.min(100, Math.round((v / Math.max(1, g)) * 100));
+
+    const mealsHtml = dayMeals.length ? dayMeals.map(m => {
+      const t = calcMealTotals(m.items);
+      return `
+        <button class="meal-card" data-diet-id="${m.id}">
+          ${m.photo ? `<img class="meal-thumb" src="${m.photo}" alt="${esc(m.mealName)}">` : `<div class="meal-thumb">🍽️</div>`}
+          <div class="meal-info">
+            <div class="meal-top">
+              <div class="meal-name">${esc(m.mealName)}</div>
+              <div class="meal-kcal">${fmtVol(t.kcal)} kcal</div>
+            </div>
+            <div class="meal-sub">${esc(m.mealType)} · ${esc(m.timeStr || '')} · ${(m.items || []).length}개 항목</div>
+            <div class="meal-macros">
+              <span class="tag blue">탄 ${fmtNum(t.carbs)}g</span>
+              <span class="tag orange">단 ${fmtNum(t.protein)}g</span>
+              <span class="tag amber">지 ${fmtNum(t.fat)}g</span>
+            </div>
+          </div>
+        </button>
+      `;
+    }).join('') : `
+      <div class="card empty-state" style="padding:28px 18px;">
+        <div style="font-size:32px;margin-bottom:8px;">🥗</div>
+        <div style="font-size:15px;font-weight:700;color:var(--text);">아직 기록된 식단이 없어요</div>
+        <div style="font-size:13px;color:var(--quiet);margin-top:6px;line-height:1.5;">
+          음식 사진을 찍거나 올리면<br>종류·양·칼로리·탄단지를 바로 분석해 드려요.
+        </div>
+      </div>
+    `;
+
+    return `
+      <div class="page-head">
+        <h1 class="page-title">식단</h1>
+        <button class="icon-btn" id="open-settings-btn" aria-label="설정">${glyph('settings')}</button>
+      </div>
+
+      <div class="diet-date-nav">
+        <button class="icon-btn fill" id="diet-prev-day" style="width:36px;height:36px;" aria-label="이전 날짜">‹</button>
+        <div class="diet-date-label">${formatDietDateLabel(dietDate)}</div>
+        <button class="icon-btn fill" id="diet-next-day" style="width:36px;height:36px;" aria-label="다음 날짜">›</button>
+      </div>
+
+      <section class="hero-card">
+        <div class="diet-hero-top">
+          <div>
+            <div class="hero-kicker">오늘 섭취 칼로리</div>
+            <div class="diet-kcal-big">${fmtVol(dayTotals.kcal)} <span style="font-size:16px;font-weight:600;opacity:.8;">kcal</span></div>
+            <div class="diet-kcal-goal">목표 ${fmtVol(goals.kcal)} kcal · ${kOver ? `${fmtVol(Math.abs(remain))} kcal 초과` : `${fmtVol(remain)} kcal 남음`}</div>
+          </div>
+          <button class="btn" id="diet-goal-btn" style="background:rgb(255 255 255 / .14);color:#fff;font-size:12.5px;padding:7px 11px;min-height:auto;flex-shrink:0;">목표</button>
+        </div>
+        <div class="diet-kcal-track"><div class="diet-kcal-fill ${kOver ? 'over' : ''}" style="width:${kPct}%"></div></div>
+        <div class="macro-grid">
+          <div class="macro-box">
+            <div class="macro-head"><span>탄수화물</span><span>${pct(dayTotals.carbs, goals.carbs)}%</span></div>
+            <div class="macro-val">${fmtNum(dayTotals.carbs)}<span> / ${goals.carbs}g</span></div>
+            <div class="macro-mini-track"><div class="macro-mini-fill c" style="width:${pct(dayTotals.carbs, goals.carbs)}%"></div></div>
+          </div>
+          <div class="macro-box">
+            <div class="macro-head"><span>단백질</span><span>${pct(dayTotals.protein, goals.protein)}%</span></div>
+            <div class="macro-val">${fmtNum(dayTotals.protein)}<span> / ${goals.protein}g</span></div>
+            <div class="macro-mini-track"><div class="macro-mini-fill p" style="width:${pct(dayTotals.protein, goals.protein)}%"></div></div>
+          </div>
+          <div class="macro-box">
+            <div class="macro-head"><span>지방</span><span>${pct(dayTotals.fat, goals.fat)}%</span></div>
+            <div class="macro-val">${fmtNum(dayTotals.fat)}<span> / ${goals.fat}g</span></div>
+            <div class="macro-mini-track"><div class="macro-mini-fill f" style="width:${pct(dayTotals.fat, goals.fat)}%"></div></div>
+          </div>
+        </div>
+      </section>
+
+      <div class="card" style="margin-bottom:14px;">
+        <div class="diet-action-row">
+          <button class="btn primary block" id="diet-cam-btn">사진 촬영</button>
+          <button class="btn accent block" id="diet-gal-btn">사진 등록</button>
+        </div>
+        <button class="btn block" id="diet-manual-btn" style="margin-top:8px;">+ 직접 입력하기</button>
+        ${hasKey ? '' : `
+          <button class="diet-key-banner" id="diet-key-banner" style="width:100%;text-align:left;">
+            <span>무료 Gemini API 키 연결하면 AI 자동 분석 켜짐</span>
+            <span>›</span>
+          </button>
+        `}
+      </div>
+
+      <h2 class="sec-title" style="margin:6px 2px 10px;">자주 먹는 식단</h2>
+      <div class="card" style="margin-bottom:14px;">
+        ${dietFavs.length ? `
+          <div class="diet-fav-row">
+            ${dietFavs.map(f => {
+              const ft = calcMealTotals(f.items);
+              return `
+                <div class="diet-fav-item" style="gap:10px;">
+                  <button class="diet-fav-main" data-dfav-add="${f.id}">
+                    <div class="diet-fav-name">${esc(f.mealName)}</div>
+                    <div class="diet-fav-sub">${esc(f.mealType || '간식')} · ${fmtVol(ft.kcal)} kcal · 탄 ${fmtNum(ft.carbs)} / 단 ${fmtNum(ft.protein)} / 지 ${fmtNum(ft.fat)}</div>
+                  </button>
+                  <button class="btn primary" data-dfav-add="${f.id}" style="min-height:34px;padding:0 12px;font-size:12px;flex-shrink:0;">추가</button>
+                  <button class="icon-btn fill" data-dfav-del="${f.id}" style="width:34px;height:34px;margin-left:4px;flex-shrink:0;opacity:.75;" aria-label="즐겨찾기 삭제">×</button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `<div style="font-size:12.5px;color:var(--quiet);line-height:1.5;">식단을 기록·확인할 때 <b>자주 먹는 식단에 저장</b>을 누르면, 여기서 버튼 한 번으로 바로 추가할 수 있어요.</div>`}
+      </div>
+
+      <h2 class="sec-title" style="margin:6px 2px 10px;">오늘 기록 (${dayMeals.length}끼)</h2>
+      ${mealsHtml}
     `;
   }
 
@@ -2023,6 +3064,7 @@
     if (currentTab === 'start') app.innerHTML = renderStartTab();
     else if (currentTab === 'history') app.innerHTML = renderHistoryTab();
     else if (currentTab === 'exercises') app.innerHTML = renderExercisesTab();
+    else if (currentTab === 'diet') app.innerHTML = renderDietTab();
     else app.innerHTML = renderStatsTab();
 
     document.querySelectorAll('.nav-btn').forEach(b => {
@@ -2082,9 +3124,74 @@
       app.querySelectorAll('[data-ex-detail]').forEach(b => {
         b.onclick = () => openExerciseDetail(b.dataset.exDetail);
       });
+    } else if (currentTab === 'diet') {
+      document.getElementById('diet-prev-day').onclick = () => { dietDate = shiftDateKey(dietDate, -1); renderApp(); };
+      document.getElementById('diet-next-day').onclick = () => { dietDate = shiftDateKey(dietDate, 1); renderApp(); };
+      document.getElementById('diet-goal-btn').onclick = openDietGoalSheet;
+      document.getElementById('diet-cam-btn').onclick = () => document.getElementById('diet-cam-input').click();
+      document.getElementById('diet-gal-btn').onclick = () => document.getElementById('diet-gal-input').click();
+      document.getElementById('diet-manual-btn').onclick = () => openDietManualDraft('');
+      const kb = document.getElementById('diet-key-banner');
+      if (kb) kb.onclick = () => openDietKeyHelpSheet('');
+      app.querySelectorAll('[data-dfav-add]').forEach(b => {
+        b.onclick = () => {
+          const f = dietFavs.find(x => x.id === b.dataset.dfavAdd);
+          if (!f) return;
+          const now = new Date();
+          saveDietLog({
+            id: uid('diet_'),
+            dateKey: dietDate,
+            timeStr: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+            mealType: f.mealType || mealTypeByHour(now.getHours()),
+            mealName: f.mealName,
+            note: '자주 먹는 식단에서 추가',
+            photo: '',
+            items: JSON.parse(JSON.stringify(f.items || [])),
+            createdAt: Date.now(),
+          });
+          renderApp();
+          showToast(`"${f.mealName}" 추가했어요!`);
+        };
+      });
+      app.querySelectorAll('[data-dfav-del]').forEach(b => {
+        b.onclick = () => {
+          const f = dietFavs.find(x => x.id === b.dataset.dfavDel);
+          if (!f) return;
+          openSheet('자주 먹는 식단 삭제', `
+            <p style="font-size:14px;line-height:1.55;margin:0 0 16px;"><b>${esc(f.mealName)}</b>을 자주 먹는 식단에서 삭제할까요?<br><span style="font-size:12.5px;color:var(--quiet);">이미 기록된 오늘 식단은 유지됩니다.</span></p>
+            <div style="display:flex;gap:8px;">
+              <button class="btn block" id="dfav-del-cancel">취소</button>
+              <button class="btn danger block" id="dfav-del-ok">삭제</button>
+            </div>
+          `, (sBody) => {
+            sBody.querySelector('#dfav-del-cancel').onclick = closeSheet;
+            sBody.querySelector('#dfav-del-ok').onclick = () => {
+              deleteDietFav(f.id);
+              closeSheet();
+              renderApp();
+              showToast(`"${f.mealName}"을 삭제했어요`);
+            };
+          });
+        };
+      });
+      app.querySelectorAll('[data-diet-id]').forEach(b => {
+        b.onclick = () => {
+          const entry = dietLogs.find(x => x.id === b.dataset.dietId);
+          if (entry) openDietReviewSheet(JSON.parse(JSON.stringify(entry)));
+        };
+      });
     } else if (currentTab === 'stats') {
       const sel = document.getElementById('stat-ex-select');
       if (sel) sel.onchange = (e) => { statSelectedEx = e.target.value; renderApp(); };
+      const bwBtn = document.getElementById('stat-bw-save');
+      if (bwBtn) bwBtn.onclick = () => {
+        const w = Number(document.getElementById('stat-bw-input').value) || 0;
+        const smm = Number(document.getElementById('stat-smm-input').value) || 0;
+        if (w <= 0) { showToast('체중(kg)을 입력해 주세요'); return; }
+        saveBodyLog(localDateKey(Date.now()), w, smm);
+        renderApp();
+        showToast(`오늘 체중 ${w}kg 기록했어요!`);
+      };
     }
 
     renderMiniBar();
@@ -2101,6 +3208,16 @@
   document.getElementById('csv-file-input').onchange = (e) => {
     const file = e.target.files && e.target.files[0];
     if (file) handleCsvImport(file);
+    e.target.value = '';
+  };
+  document.getElementById('diet-cam-input').onchange = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) handleDietPhotoFile(file);
+    e.target.value = '';
+  };
+  document.getElementById('diet-gal-input').onchange = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) handleDietPhotoFile(file);
     e.target.value = '';
   };
 
