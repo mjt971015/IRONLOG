@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 20;
-  const APP_VERSION_NAME = '1.1.18';
+  const APP_VERSION_CODE = 21;
+  const APP_VERSION_NAME = '1.1.19';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -224,9 +224,19 @@
     } catch {}
     return APP_VERSION_NAME;
   }
-  function openUpdateUrl(url) {
-    const target = String(url || '').trim();
-    if (!/^https?:\/\//i.test(target)) return;
+  function openUpdateUrl(url, versionCode) {
+    const rawTarget = String(url || '').trim();
+    if (!/^https?:\/\//i.test(rawTarget)) return;
+    // Cache-buster so GitHub Pages / CDN never serves a stale APK for the same URL
+    let target = rawTarget;
+    try {
+      const u = new URL(rawTarget);
+      u.searchParams.set('v', String(versionCode || Date.now()));
+      target = u.toString();
+    } catch {
+      target = rawTarget + (rawTarget.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(String(versionCode || Date.now()));
+    }
+    try { showToast('크롬에서 다운로드 후 상단 알림에서 설치해 주세요'); } catch {}
     try {
       if (window.IronlogNative && typeof window.IronlogNative.openExternalUrl === 'function') {
         window.IronlogNative.openExternalUrl(target);
@@ -268,7 +278,7 @@
       <button class="ub-close" id="ub-close-btn" aria-label="닫기">${glyph('x', 'glyph-sm')}</button>
     `;
     appEl.parentNode.insertBefore(banner, appEl);
-    banner.querySelector('#ub-go-btn').onclick = () => openUpdateUrl(remote.apkUrl);
+    banner.querySelector('#ub-go-btn').onclick = () => openUpdateUrl(remote.apkUrl, remote.versionCode);
     banner.querySelector('#ub-close-btn').onclick = () => {
       try { localStorage.setItem(KEY_UPDATE_DISMISSED, String(remote.versionCode)); } catch {}
       banner.remove();
@@ -289,7 +299,7 @@
       </div>
     `, (sBody) => {
       sBody.querySelector('#upd-cancel').onclick = closeSheet;
-      sBody.querySelector('#upd-go').onclick = () => { openUpdateUrl(remote.apkUrl); closeSheet(); };
+      sBody.querySelector('#upd-go').onclick = () => { openUpdateUrl(remote.apkUrl, remote.versionCode); closeSheet(); };
     });
   }
   async function checkForUpdate(opts) {

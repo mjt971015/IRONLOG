@@ -60,12 +60,26 @@
  'lg_39', 'lg_41', 'lg_45', 'lg_46', 'lg_47',
  'lg_49', 'lg_51', 'lg_52', 'lg_54', 'bi_19',
  'bi_20', 'tr_15', 'tr_18', 'co_17', 'co_18',
- 'co_19', 'fa_09', 'ca_05', 'ca_06'
+ 'co_19', 'fa_09', 'ca_05', 'ca_06',
+ 'ch_inner_chest'
   ]);
 
   // Resolve an illustration source: Pickle mini-app bundles images in aa_imgdata_1.js + aa_imgdata_2.js (window.EX_IMG_DATA); PWA uses img/<id>.jpg
   function exImgSrc(id) {
     return (window.EX_IMG_DATA && window.EX_IMG_DATA[id]) || ('img/' + id + '.jpg');
+  }
+
+  // Keyword-matched illustrations for custom / Strong-CSV imported exercises (e.g. "이너체스트 짐80")
+  const KEYWORD_IMG_RULES = [
+    { re: /이너\s*체스트|inner\s*chest/i, id: 'ch_inner_chest' },
+  ];
+  function resolveExImgId(ex) {
+    if (!ex) return null;
+    const name = `${ex.ko || ''} ${ex.en || ''}`;
+    for (const r of KEYWORD_IMG_RULES) {
+      if (r.re.test(name) && ANAT_IMG_IDS.has(r.id)) return r.id;
+    }
+    return (ex.id && ANAT_IMG_IDS.has(ex.id)) ? ex.id : null;
   }
 
   function escAttr(s) {
@@ -78,6 +92,7 @@
     const t = `${ex.ko || ''} ${ex.en || ''} ${ex.sub || ''}`.toLowerCase();
     const p = ex.part || 'other';
     if (p === 'chest') {
+      if (/이너\s*체스트|inner\s*chest|컨버징|converg/.test(t)) return 'chest_converge';
       if (/플라이|fly|펙덱|pec deck|크로스오버|crossover/.test(t)) return 'chest_fly';
       if (/딥스|dip|푸시업|push-up/.test(t)) return 'chest_dip';
       return 'chest_press';
@@ -159,6 +174,15 @@
                <rect x="11" y="26" width="3.5" height="10" rx="1.2" fill="currentColor" opacity="0.75"/>
                <rect x="65.5" y="26" width="3.5" height="10" rx="1.2" fill="currentColor" opacity="0.75"/>
                ${arrow('M40 20v-7m-4 4 4-4 4 4')}`,
+        };
+      case 'chest_converge':
+        return {
+          back: false,
+          label: '대흉근 내측 · 앞으로 모아 밀기',
+          hi: `<rect x="28.5" y="26.5" width="10.5" height="9" rx="3.5" fill="${C}"/>
+               <rect x="41" y="26.5" width="10.5" height="9" rx="3.5" fill="${C}"/>
+               ${arrow('M15 32c4-3 9-3 13 0m-4-2 4 2-4 2')}
+               ${arrow('M65 32c-4-3-9-3-13 0m4-2-4 2 4 2')}`,
         };
       case 'chest_fly':
         return {
@@ -418,8 +442,9 @@
 
   window.renderExThumb = function (ex, size) {
     const s = size || 44;
-    if (ex && ANAT_IMG_IDS.has(ex.id)) {
-      return `<div class="ex-thumb ex-thumb-img" style="width:${s}px;height:${s}px;"><img src="${exImgSrc(ex.id)}" alt="${escAttr(ex.ko || '')}" loading="lazy" style="width:100%;height:100%;object-fit:contain;border-radius:10px;background:#fff;"></div>`;
+    const imgId = resolveExImgId(ex);
+    if (imgId) {
+      return `<div class="ex-thumb ex-thumb-img" style="width:${s}px;height:${s}px;"><img src="${exImgSrc(imgId)}" alt="${escAttr(ex.ko || '')}" loading="lazy" style="width:100%;height:100%;object-fit:contain;border-radius:10px;background:#fff;"></div>`;
     }
     const info = window.getExVisualInfo(ex);
     const isCardio = (ex && ex.part === 'cardio');
@@ -435,10 +460,11 @@
     const info = window.getExVisualInfo(ex);
     const isCardio = (ex && ex.part === 'cardio');
     const equipTxt = (window.EQUIP_LABELS && window.EQUIP_LABELS[ex.equip]) || '';
-    if (ex && ANAT_IMG_IDS.has(ex.id)) {
+    const imgId = resolveExImgId(ex);
+    if (imgId) {
       const caption = [ex.sub, info.label, equipTxt].filter(Boolean).join(' · ');
       return `<div class="ex-hero-vis ex-hero-img-card" style="background:#FFFFFF; border-radius:16px; padding:12px; margin-bottom:12px; text-align:center; display:block;">
-        <img src="${exImgSrc(ex.id)}" alt="${escAttr(ex.ko || '')}" loading="lazy" style="max-width:240px; width:100%; height:auto; display:block; margin:0 auto; border-radius:12px;">
+        <img src="${exImgSrc(imgId)}" alt="${escAttr(ex.ko || '')}" loading="lazy" style="max-width:240px; width:100%; height:auto; display:block; margin:0 auto; border-radius:12px;">
         <div class="ex-hero-img-caption" style="font-size:12.5px; color:#666C75; line-height:1.45; margin-top:6px;">${escAttr(caption)}</div>
       </div>`;
     }

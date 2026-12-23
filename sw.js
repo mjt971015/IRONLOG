@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ironlog-v20';
+const CACHE_NAME = 'ironlog-v21';
 const ASSETS = [
  './',
  './index.html',
@@ -129,6 +129,7 @@ const ASSETS = [
  './img/ch_38.jpg',
  './img/ch_39.jpg',
  './img/ch_40.jpg',
+ './img/ch_inner_chest.jpg',
  './img/co_01.jpg',
  './img/co_02.jpg',
  './img/co_03.jpg',

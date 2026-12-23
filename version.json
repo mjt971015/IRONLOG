@@ -1,6 +1,6 @@
 {
-  "versionCode": 20,
-  "versionName": "1.1.18",
+  "versionCode": 21,
+  "versionName": "1.1.19",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "앱 이름 IRONLOG 대문자 표기 복원"
+  "notes": "이너체스트 짐80 앞으로 미는 궤적 해부학 일러스트 추가, 업데이트 링크 캐시 우회"
 }
