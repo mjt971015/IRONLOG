@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 10;
-  const APP_VERSION_NAME = '1.1.8';
+  const APP_VERSION_CODE = 11;
+  const APP_VERSION_NAME = '1.1.9';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -40,6 +40,7 @@
   const DEFAULT_MEAL_TYPES = ['아침', '점심', '저녁', '간식'];
   let settings = {
     unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true,
+    soundOn: true, vibrateOnSet: false,
     keepAwake: true, exRestMap: {}, exSort: 'auto',
     geminiKey: '', geminiModel: 'gemini-3.5-flash-lite',
     dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
@@ -82,6 +83,62 @@
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.add('hidden'), 2200);
+  }
+
+  // ---- Sound Effects (Web Audio API, synthesized — no external files) ----
+  let audioCtx = null;
+  function getAudioCtx() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') { try { audioCtx.resume(); } catch {} }
+      return audioCtx;
+    } catch { return null; }
+  }
+  function playTone(ctx, freq, start, dur, opts) {
+    const o = opts || {};
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = o.type || 'triangle';
+    osc.frequency.setValueAtTime(freq, start);
+    if (o.toFreq) osc.frequency.exponentialRampToValueAtTime(o.toFreq, start + (o.sweep || dur * 0.7));
+    const peak = o.gain == null ? 0.14 : o.gain;
+    const attack = o.attack == null ? 0.006 : o.attack;
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.exponentialRampToValueAtTime(peak, start + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + dur + 0.02);
+  }
+  function playSound(kind) {
+    if (!settings.soundOn) return;
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    try {
+      const t = ctx.currentTime + 0.01;
+      if (kind === 'pr') {
+        // PR 신기록: C5 → E5 → G5 → C6 짧은 상행 아르페지오 (~0.36초)
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+          playTone(ctx, f, t + i * 0.08, 0.13, { type: 'triangle', gain: 0.16, attack: 0.005 });
+          playTone(ctx, f, t + i * 0.08, 0.11, { type: 'sine', gain: 0.07, attack: 0.005 });
+        });
+      } else if (kind === 'rest_end') {
+        // 휴식 종료: E5 → A5 두 번 울리는 알림음 (~0.46초)
+        [0, 0.21].forEach(off => {
+          playTone(ctx, 659.25, t + off, 0.11, { type: 'sine', gain: 0.22, attack: 0.004 });
+          playTone(ctx, 659.25, t + off, 0.11, { type: 'triangle', gain: 0.06, attack: 0.004 });
+          playTone(ctx, 880, t + off + 0.105, 0.14, { type: 'sine', gain: 0.24, attack: 0.004 });
+          playTone(ctx, 880, t + off + 0.105, 0.14, { type: 'triangle', gain: 0.07, attack: 0.004 });
+        });
+      } else {
+        // 세트 체크: A5 → D6 짧게 톡 튀어 오르는 팝 (~0.09초)
+        playTone(ctx, 880, t, 0.09, { type: 'triangle', gain: 0.16, attack: 0.004, toFreq: 1174.66, sweep: 0.055 });
+        playTone(ctx, 880, t, 0.07, { type: 'sine', gain: 0.07, attack: 0.004, toFreq: 1174.66, sweep: 0.05 });
+      }
+    } catch {}
   }
 
   // ---- APK Update Check (version.json) ----
@@ -363,6 +420,7 @@
   function loadAll() {
     settings = {
       unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true,
+      soundOn: true, vibrateOnSet: false,
       keepAwake: true, exRestMap: {}, exSort: 'auto',
       geminiKey: '', geminiModel: 'gemini-3.5-flash-lite',
       dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
@@ -376,6 +434,8 @@
         settings = Object.assign(settings, parsed);
         if (!settings.exRestMap || typeof settings.exRestMap !== 'object') settings.exRestMap = {};
         if (settings.keepAwake === undefined) settings.keepAwake = true;
+        if (settings.soundOn === undefined) settings.soundOn = true;
+        if (settings.vibrateOnSet === undefined) settings.vibrateOnSet = false;
         if (!settings.exSort || (!EX_SORT_LABELS[settings.exSort] && settings.exSort !== 'auto')) settings.exSort = 'auto';
         settings.dietGoals = Object.assign({ kcal: 2400, carbs: 280, protein: 160, fat: 70 }, parsed.dietGoals || {});
         if (!Array.isArray(settings.customMealTypes)) settings.customMealTypes = [];
@@ -823,6 +883,7 @@
         renderRestBar();
         if (loggerOpen) renderLogger();
         showToast('휴식 끝! 다음 세트 가볼까요?');
+        playSound('rest_end');
         try { if (navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch {}
         syncActiveNotification({ alert: true, restFinished: true });
       } else {
@@ -1250,10 +1311,15 @@
           }
           saveActive();
           if (s.done) {
+            let prRes = null;
             const prMeta = getEx(item.id) || { mode: 'wr' };
             if (prMeta.mode !== 'time' && prMeta.mode !== 'cardio') {
-              const prRes = evalActiveSetPR(item.id, item.sets, sIdx, getExercisePRBest(item.id));
+              prRes = evalActiveSetPR(item.id, item.sets, sIdx, getExercisePRBest(item.id));
               if (prRes) showToast(`🏆 ${prRes.kind}! 예상 1RM ${prRes.e1rm.toFixed(1)}${settings.unit}`);
+            }
+            playSound(prRes ? 'pr' : 'check');
+            if (settings.vibrateOnSet) {
+              try { if (navigator.vibrate) navigator.vibrate(25); } catch {}
             }
           }
           if (s.done && settings.autoRest) {
@@ -1849,7 +1915,7 @@
       </div>
       <hr class="setting-divider">
       <div class="field" style="margin-bottom:0;">
-        <label>화면 표시</label>
+        <label>화면 · 알림 설정</label>
         <label class="chk-row" for="set-show-images">
           <div>
             <div style="font-size:14.5px;font-weight:650;">운동 동작 이미지 표시</div>
@@ -1870,6 +1936,20 @@
             <div style="font-size:12px;color:var(--quiet);margin-top:2px;">운동 중 앱을 나가도 알림창에 진행 정보와 휴식 종료 시각 표시</div>
           </div>
           <input type="checkbox" class="chk-box" id="set-live-notif" ${settings.liveNotif !== false ? 'checked' : ''}>
+        </label>
+        <label class="chk-row" for="set-sound-on" style="margin-top:8px;">
+          <div>
+            <div style="font-size:14.5px;font-weight:650;">효과음 재생</div>
+            <div style="font-size:12px;color:var(--quiet);margin-top:2px;">세트 체크·PR 신기록·휴식 종료 알림음</div>
+          </div>
+          <input type="checkbox" class="chk-box" id="set-sound-on" ${settings.soundOn !== false ? 'checked' : ''}>
+        </label>
+        <label class="chk-row" for="set-vibrate-set" style="margin-top:8px;">
+          <div>
+            <div style="font-size:14.5px;font-weight:650;">세트 체크 시 진동</div>
+            <div style="font-size:12px;color:var(--quiet);margin-top:2px;">세트를 완료 체크할 때 짧은 진동</div>
+          </div>
+          <input type="checkbox" class="chk-box" id="set-vibrate-set" ${settings.vibrateOnSet === true ? 'checked' : ''}>
         </label>
       </div>
       <hr class="setting-divider">
@@ -1959,6 +2039,20 @@
           closeActiveNotification();
           showToast('상단 알림창 표시를 껐어요');
         }
+      };
+      body.querySelector('#set-sound-on').onchange = (e) => {
+        settings.soundOn = !!e.target.checked;
+        saveSettings();
+        if (settings.soundOn) { playSound('check'); showToast('효과음을 켰어요'); }
+        else showToast('효과음을 껐어요');
+      };
+      body.querySelector('#set-vibrate-set').onchange = (e) => {
+        settings.vibrateOnSet = !!e.target.checked;
+        saveSettings();
+        if (settings.vibrateOnSet) {
+          try { if (navigator.vibrate) navigator.vibrate(25); } catch {}
+          showToast('세트 체크 시 짧게 진동할게요');
+        } else showToast('세트 체크 진동을 껐어요');
       };
       body.querySelector('#set-diet-goal-btn').onclick = openDietGoalSheet;
       body.querySelector('#set-gemini-save').onclick = () => {

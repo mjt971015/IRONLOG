@@ -1,6 +1,6 @@
 {
-  "versionCode": 10,
-  "versionName": "1.1.8",
+  "versionCode": 11,
+  "versionName": "1.1.9",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "종목별 휴식시간, 화면 꺼짐 방지, PR/1RM 배지, 통합 JSON 백업, 즐겨찾기/가나다순 정렬"
+  "notes": "세트 체크·PR·휴식 종료 효과음, 세트 체크 진동 설정"
 }
