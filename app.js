@@ -15,6 +15,10 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
+  const APP_VERSION_CODE = 10;
+  const APP_VERSION_NAME = '1.1.8';
+  const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
+  const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
   // ---- App State ----
   let currentTab = 'start';
@@ -78,6 +82,120 @@
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.add('hidden'), 2200);
+  }
+
+  // ---- APK Update Check (version.json) ----
+  function isNativeShell() {
+    try {
+      return !!(window.IronlogNative && window.IronlogNative.isNative && window.IronlogNative.isNative());
+    } catch { return false; }
+  }
+  function getCurrentVersionCode() {
+    try {
+      if (window.IronlogNative && typeof window.IronlogNative.getAppVersionCode === 'function') {
+        const v = Number(window.IronlogNative.getAppVersionCode());
+        if (v > 0) return v;
+      }
+    } catch {}
+    return APP_VERSION_CODE;
+  }
+  function getCurrentVersionName() {
+    try {
+      if (window.IronlogNative && typeof window.IronlogNative.getAppVersionName === 'function') {
+        const s = String(window.IronlogNative.getAppVersionName() || '').trim();
+        if (s) return s;
+      }
+    } catch {}
+    return APP_VERSION_NAME;
+  }
+  function openUpdateUrl(url) {
+    const target = String(url || '').trim();
+    if (!/^https?:\/\//i.test(target)) return;
+    try {
+      if (window.IronlogNative && typeof window.IronlogNative.openExternalUrl === 'function') {
+        window.IronlogNative.openExternalUrl(target);
+        return;
+      }
+    } catch {}
+    const a = document.createElement('a');
+    a.href = target;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 500);
+  }
+  async function fetchRemoteVersion() {
+    const res = await fetch(`${VERSION_JSON_URL}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error('version fetch failed');
+    const data = await res.json();
+    if (!data || !Number(data.versionCode)) throw new Error('invalid version json');
+    return data;
+  }
+  function hideUpdateBanner() {
+    const b = document.getElementById('update-banner');
+    if (b) b.remove();
+  }
+  function showUpdateBanner(remote) {
+    hideUpdateBanner();
+    const appEl = document.getElementById('app');
+    if (!appEl || !appEl.parentNode) return;
+    const banner = document.createElement('div');
+    banner.id = 'update-banner';
+    banner.className = 'update-banner';
+    banner.innerHTML = `
+      <div class="ub-text">
+        <span>새 버전 v${esc(remote.versionName || '')} 출시</span>
+        ${remote.notes ? `<span class="ub-notes">${esc(remote.notes)}</span>` : ''}
+      </div>
+      <button class="ub-go" id="ub-go-btn">업데이트하기</button>
+      <button class="ub-close" id="ub-close-btn" aria-label="닫기">${glyph('x', 'glyph-sm')}</button>
+    `;
+    appEl.parentNode.insertBefore(banner, appEl);
+    banner.querySelector('#ub-go-btn').onclick = () => openUpdateUrl(remote.apkUrl);
+    banner.querySelector('#ub-close-btn').onclick = () => {
+      try { localStorage.setItem(KEY_UPDATE_DISMISSED, String(remote.versionCode)); } catch {}
+      banner.remove();
+    };
+  }
+  function showUpdateSheet(remote) {
+    openSheet(`새 버전 v${remote.versionName || ''} 출시`, `
+      <div style="font-size:13.5px;line-height:1.6;margin:0 0 14px;">
+        현재 버전 v${esc(getCurrentVersionName())} → 새 버전 <b>v${esc(remote.versionName || '')}</b>
+      </div>
+      ${remote.notes ? `<div style="background:var(--fill);border-radius:12px;padding:12px;font-size:13px;line-height:1.65;margin-bottom:14px;">${esc(remote.notes)}</div>` : ''}
+      <div style="font-size:12px;color:var(--quiet);line-height:1.5;margin-bottom:14px;">
+        외부 브라우저에서 새 APK를 내려받아 설치해요. 앱을 삭제하지 말고 덮어쓰기로 설치하면 운동 기록이 그대로 유지됩니다.
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn block" id="upd-cancel">나중에</button>
+        <button class="btn primary block" id="upd-go">업데이트하기</button>
+      </div>
+    `, (sBody) => {
+      sBody.querySelector('#upd-cancel').onclick = closeSheet;
+      sBody.querySelector('#upd-go').onclick = () => { openUpdateUrl(remote.apkUrl); closeSheet(); };
+    });
+  }
+  async function checkForUpdate(opts) {
+    const manual = !!(opts && opts.manual);
+    try {
+      const remote = await fetchRemoteVersion();
+      const curCode = getCurrentVersionCode();
+      if (Number(remote.versionCode) > curCode) {
+        if (manual) showUpdateSheet(remote);
+        else {
+          let dismissed = '';
+          try { dismissed = localStorage.getItem(KEY_UPDATE_DISMISSED) || ''; } catch {}
+          if (dismissed !== String(remote.versionCode)) showUpdateBanner(remote);
+        }
+        return remote;
+      }
+      if (manual) showToast(`최신 버전이에요 (v${getCurrentVersionName()})`);
+      return null;
+    } catch (e) {
+      if (manual) showToast('업데이트 정보를 확인할 수 없어요 (네트워크 확인 필요)');
+      return null;
+    }
   }
   function safeParse(str, fallback) {
     try { return JSON.parse(str); } catch { return fallback; }
@@ -1798,7 +1916,11 @@
         <button class="btn accent block" id="csv-import-btn">${glyph('upload', 'glyph-sm')} Strong CSV 가져오기</button>
         <button class="btn block" id="csv-export-btn">${glyph('download', 'glyph-sm')} 내 기록 CSV 내보내기</button>
       </div>
-      <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--line);text-align:center;font-size:11px;line-height:1.5;color:var(--quiet);">
+      <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--quiet);">
+        <span>${isNativeShell() ? '앱 버전' : 'APK 버전'} v${esc(getCurrentVersionName())}</span>
+        <button class="btn sm" id="version-check-btn">업데이트 확인</button>
+      </div>
+      <div style="margin-top:10px;text-align:center;font-size:11px;line-height:1.5;color:var(--quiet);">
         © 2026 Min Jeongtaek · IRONLOG<br>
         본 앱의 무단 복제·배포·상업적 이용을 금합니다.
       </div>
@@ -1862,6 +1984,8 @@
         document.getElementById('csv-file-input').click();
       };
       body.querySelector('#csv-export-btn').onclick = exportCsv;
+      const verCheckBtn = body.querySelector('#version-check-btn');
+      if (verCheckBtn) verCheckBtn.onclick = () => checkForUpdate({ manual: true });
     });
   }
 
@@ -3779,6 +3903,11 @@
   document.addEventListener('visibilitychange', () => {
     if (activeWorkout) syncActiveNotification();
   });
+
+  // Native Android shell: silently check version.json on launch and offer the update banner.
+  if (isNativeShell()) {
+    setTimeout(() => { checkForUpdate({ manual: false }); }, 600);
+  }
 
   loadAll();
   const autoMerge = mergeDuplicateExercises(true);
