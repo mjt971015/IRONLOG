@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 22;
-  const APP_VERSION_NAME = '1.1.20';
+  const APP_VERSION_CODE = 23;
+  const APP_VERSION_NAME = '1.1.21';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -36,6 +36,18 @@
   let exEquip = 'all';
   let exFavOnly = false;
   let statSelectedEx = null;
+  let statExQuery = '';
+  let weightChartRange = '7d';
+  const WEIGHT_CHART_RANGES = [
+    { key: '7d', label: '7일', days: 7 },
+    { key: '1m', label: '1개월', days: 30 },
+    { key: '3m', label: '3개월', days: 90 },
+    { key: '6m', label: '6개월', days: 180 },
+    { key: '1y', label: '1년', days: 365 },
+    { key: '3y', label: '3년', days: 1095 },
+    { key: '5y', label: '5년', days: 1825 },
+    { key: 'all', label: '전체', days: 0 },
+  ];
 
   // Data caches loaded from localStorage
   const DEFAULT_MEAL_TYPES = ['아침', '점심', '저녁', '간식'];
@@ -1043,6 +1055,15 @@
       return;
     }
     root.classList.remove('hidden');
+    // v23: keep the workout scroll position across re-renders (set check, add/remove set,
+    // rest timer, exercise pick). Rebuilding innerHTML recreates .logger-body and resets
+    // its scrollTop to 0, which jumped the screen to the top.
+    const prevLoggerBody = root.querySelector('.logger-body');
+    const savedLoggerScroll = prevLoggerBody ? prevLoggerBody.scrollTop : 0;
+    const restoreLoggerScroll = () => {
+      const bodyEl = root.querySelector('.logger-body');
+      if (bodyEl && savedLoggerScroll > 0) bodyEl.scrollTop = savedLoggerScroll;
+    };
     const sec = Math.floor((Date.now() - activeWorkout.startedAt) / 1000);
     const liveStats = activeWorkout.exercises.reduce((acc, ex) => {
       ex.sets.forEach(s => {
@@ -1161,6 +1182,13 @@
         <button class="btn danger block" style="margin-top:10px;" id="log-discard-btn">운동 취소</button>
       </div>
     `;
+
+    // v23: restore scroll immediately and again after layout settles (inline rest bar etc.)
+    restoreLoggerScroll();
+    requestAnimationFrame(() => {
+      restoreLoggerScroll();
+      requestAnimationFrame(restoreLoggerScroll);
+    });
 
     // Head events
     document.getElementById('log-min-btn').onclick = () => {
@@ -2943,11 +2971,11 @@
       `).join('')
       : `<div class="empty-state" style="padding:18px;">운동을 기록하면 부위별 세트 비중이 보여요.</div>`;
 
-    // Exercises with logs for chart selector
-    const loggedExIds = [];
-    const seen = new Set();
-    logs.forEach(l => (l.exercises || []).forEach(e => { if (!seen.has(e.id)) { seen.add(e.id); loggedExIds.push(e.id); } }));
-    if (!statSelectedEx || !seen.has(statSelectedEx)) statSelectedEx = loggedExIds[0] || null;
+    // Exercises with logs for chart selector (v23: search + scrollable chips)
+    const loggedExIds = getLoggedExerciseIds();
+    const filteredStatExIds = filterStatExIds(loggedExIds);
+    if (!statSelectedEx || !loggedExIds.includes(statSelectedEx)) statSelectedEx = loggedExIds[0] || null;
+    if (filteredStatExIds.length && !filteredStatExIds.includes(statSelectedEx)) statSelectedEx = filteredStatExIds[0];
     const selHist = statSelectedEx ? getExerciseHistory(statSelectedEx) : [];
     const selPts = selHist.slice(-14).map(h => ({ date: h.date, val: h.max1RM || h.maxW }));
 
@@ -2971,17 +2999,20 @@
           <h2 class="sec-title">종목별 추정 1RM 추세</h2>
         </div>
         ${loggedExIds.length ? `
-          <select class="select" id="stat-ex-select" style="margin-bottom:8px;">
-            ${loggedExIds.map(id => `<option value="${id}" ${id === statSelectedEx ? 'selected' : ''}>${esc((getEx(id) || { ko: id }).ko)}</option>`).join('')}
-          </select>
-          <div class="chart-wrap">${buildLineChartSvg(selPts, settings.unit)}</div>
+          <div class="search-box stat-ex-search">
+            ${glyph('search', 'glyph-sm')}
+            <input class="search-input" id="stat-ex-search" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="종목명 검색 (한글·영문·초성)" value="${esc(statExQuery)}" aria-label="1RM 추세 종목 검색">
+            <button class="stat-ex-clear" id="stat-ex-search-clear" aria-label="검색어 지우기" style="display:${statExQuery ? 'inline-flex' : 'none'};">${glyph('x', 'glyph-sm')}</button>
+          </div>
+          <div class="chip-strip" id="stat-ex-chips">${buildStatExChipsHtml(filteredStatExIds)}</div>
+          <div class="chart-wrap" id="stat-ex-chart">${filteredStatExIds.length ? buildLineChartSvg(selPts, settings.unit) : buildStatExEmptyHtml()}</div>
         ` : `<div class="empty-state" style="padding:20px;">운동을 기록하면 종목별 성장 그래프가 자동으로 그려져요.</div>`}
       </div>
 
       <div class="card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
-          <h2 class="sec-title">체중 & 칼로리 주간 추이</h2>
-          <span style="font-size:11.5px;color:var(--quiet);">최근 7일</span>
+          <h2 class="sec-title">체중 & 칼로리 추이</h2>
+          <span id="weight-chart-range-label" style="font-size:11.5px;color:var(--quiet);">${weightChartRangeLabel(weightChartRange)}</span>
         </div>
         <div class="body-entry-row">
           <div>
@@ -2994,8 +3025,12 @@
           </div>
           <button class="btn primary" id="stat-bw-save" style="min-height:38px;padding:0 14px;">기록</button>
         </div>
-        <div class="chart-wrap" style="height:200px;">${buildWeightKcalChartSvg()}</div>
-        <div style="display:flex;gap:12px;font-size:11.5px;color:var(--quiet);margin-top:6px;">
+        <div class="range-pills" id="weight-chart-pills" role="tablist" aria-label="체중·칼로리 추이 기간">
+          ${WEIGHT_CHART_RANGES.map(r => `<button class="range-pill ${r.key === weightChartRange ? 'active' : ''}" data-weight-range="${r.key}" role="tab" aria-selected="${r.key === weightChartRange ? 'true' : 'false'}">${r.label}</button>`).join('')}
+        </div>
+        <div class="chart-wrap" id="weight-chart-wrap" style="height:200px;">${buildWeightKcalChartSvg(weightChartRange)}</div>
+        <div class="weight-chart-summary" id="weight-chart-summary">${buildWeightKcalSummaryHtml(weightChartRange)}</div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--quiet);margin-top:6px;">
           <span>■ 섭취 칼로리(kcal)</span>
           <span style="color:#FB923C;">● 체중(kg)</span>
           <span>-- 목표(${fmtVol((settings.dietGoals || {}).kcal || 2400)})</span>
@@ -3030,20 +3065,205 @@
     const found = bodyLogs.find(b => b.dateKey === localDateKey(Date.now()));
     return found && found.smm ? String(found.smm) : '';
   }
-  function buildWeightKcalChartSvg() {
-    const today = localDateKey(Date.now());
-    const days = [];
-    for (let i = -6; i <= 0; i++) {
-      const dk = shiftDateKey(today, i);
-      const kcal = dietLogs.filter(m => m.dateKey === dk).reduce((s, m) => s + calcMealTotals(m.items).kcal, 0);
-      const bwObj = bodyLogs.find(b => b.dateKey === dk);
-      const parts = dk.split('-');
-      days.push({ dk, label: `${Number(parts[1])}/${Number(parts[2])}`, kcal, weight: bwObj && bwObj.weight ? bwObj.weight : null });
+  // ---- 1RM Trend Search (v23) ----
+  function getLoggedExerciseIds() {
+    const ids = [];
+    const seen = new Set();
+    logs.forEach(l => (l.exercises || []).forEach(e => { if (e && e.id && !seen.has(e.id)) { seen.add(e.id); ids.push(e.id); } }));
+    return ids;
+  }
+  function statExSearchText(id) {
+    const ex = getEx(id) || { ko: id };
+    return `${ex.ko || ''} ${ex.en || ''} ${ex.sub || ''} ${ex.aliases || ''}`;
+  }
+  function toChosung(str) {
+    const CHO = 'ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ';
+    let out = '';
+    for (const ch of String(str || '')) {
+      const code = ch.charCodeAt(0);
+      if (code >= 0xAC00 && code <= 0xD7A3) out += CHO[Math.floor((code - 0xAC00) / 588)];
+      else out += ch;
     }
+    return out;
+  }
+  function filterStatExIds(ids) {
+    const q = (statExQuery || '').trim().toLowerCase();
+    if (!q) return ids;
+    const terms = q.split(/\s+/).filter(Boolean);
+    return ids.filter(id => {
+      const raw = statExSearchText(id);
+      const hay = raw.toLowerCase();
+      const cho = toChosung(raw).toLowerCase();
+      return terms.every(t => hay.includes(t) || (cho && cho.includes(t)));
+    });
+  }
+  function buildStatExEmptyHtml() {
+    const q = (statExQuery || '').trim();
+    return `<div class="empty-state" style="padding:26px 8px;font-size:13px;">${q ? `'${esc(q)}'에 맞는 종목이 없어요.<br>다른 검색어로 찾아보세요.` : '아직 이 운동의 기록이 없어요.'}</div>`;
+  }
+  function buildStatExChipsHtml(ids) {
+    if (!ids.length) return `<div class="stat-ex-empty">검색 결과가 없어요</div>`;
+    return ids.map(id => {
+      const ex = getEx(id) || { ko: id };
+      return `<button class="chip ${id === statSelectedEx ? 'active' : ''}" data-stat-ex="${esc(id)}">${esc(ex.ko)}</button>`;
+    }).join('');
+  }
+  function renderStatExChart() {
+    const chartEl = document.getElementById('stat-ex-chart');
+    if (!chartEl) return;
+    const ids = filterStatExIds(getLoggedExerciseIds());
+    if (!ids.length) { chartEl.innerHTML = buildStatExEmptyHtml(); return; }
+    if (!ids.includes(statSelectedEx)) statSelectedEx = ids[0];
+    const hist = getExerciseHistory(statSelectedEx);
+    const pts = hist.slice(-14).map(h => ({ date: h.date, val: h.max1RM || h.maxW }));
+    chartEl.innerHTML = buildLineChartSvg(pts, settings.unit);
+  }
+  function updateStatsExResults() {
+    const ids = filterStatExIds(getLoggedExerciseIds());
+    if (ids.length && !ids.includes(statSelectedEx)) statSelectedEx = ids[0];
+    const chipsEl = document.getElementById('stat-ex-chips');
+    if (chipsEl) {
+      chipsEl.innerHTML = buildStatExChipsHtml(ids);
+      chipsEl.querySelectorAll('[data-stat-ex]').forEach(btn => {
+        btn.onclick = () => {
+          statSelectedEx = btn.dataset.statEx;
+          chipsEl.querySelectorAll('[data-stat-ex]').forEach(x => x.classList.toggle('active', x === btn));
+          renderStatExChart();
+        };
+      });
+    }
+    renderStatExChart();
+  }
+
+  // ---- Body Weight & Calorie Trend (v23: 7일 ~ 5년 / 전체, up to decades of daily records) ----
+  function weightChartRangeLabel(key) {
+    const map = { '7d': '최근 7일', '1m': '최근 1개월', '3m': '최근 3개월', '6m': '최근 6개월', '1y': '최근 1년', '3y': '최근 3년', '5y': '최근 5년', 'all': '전체 기간' };
+    return map[key] || map['7d'];
+  }
+  function buildWeightKcalSeries(rangeKey) {
+    const today = localDateKey(Date.now());
+    const todayD = new Date();
+    todayD.setHours(0, 0, 0, 0);
+    const range = WEIGHT_CHART_RANGES.find(r => r.key === rangeKey) || WEIGHT_CHART_RANGES[0];
+    const kcalByDate = {};
+    dietLogs.forEach(m => {
+      if (!m || !m.dateKey) return;
+      const k = calcMealTotals(m.items).kcal;
+      if (k > 0) kcalByDate[m.dateKey] = (kcalByDate[m.dateKey] || 0) + k;
+    });
+    const weightByDate = {};
+    bodyLogs.forEach(b => { if (b && b.dateKey && b.weight) weightByDate[b.dateKey] = Number(b.weight); });
+
+    let totalDays = range.days;
+    if (!totalDays) {
+      let earliest = today;
+      Object.keys(kcalByDate).forEach(k => { if (kcalByDate[k] > 0 && k < earliest) earliest = k; });
+      Object.keys(weightByDate).forEach(k => { if (k < earliest) earliest = k; });
+      const parts = earliest.split('-').map(Number);
+      const eD = new Date(parts[0], parts[1] - 1, parts[2]);
+      totalDays = Math.round((todayD.getTime() - eD.getTime()) / 86400000) + 1;
+      totalDays = Math.max(7, Math.min(totalDays, 366 * 30));
+    }
+
+    const buckets = [];
+    const pad2 = x => String(x).padStart(2, '0');
+    if (totalDays > 180) {
+      // Monthly buckets for 1년 ~ 전체
+      const startD = new Date(todayD.getTime() - (totalDays - 1) * 86400000);
+      let y = startD.getFullYear(), m = startD.getMonth();
+      const ty = todayD.getFullYear(), tm = todayD.getMonth();
+      while (y < ty || (y === ty && m <= tm)) {
+        const lastDay = new Date(y, m + 1, 0).getDate();
+        buckets.push({
+          startDk: `${y}-${pad2(m + 1)}-01`,
+          endDk: `${y}-${pad2(m + 1)}-${pad2(lastDay)}`,
+          shortLabel: `${m + 1}월`,
+          kcalSum: 0, kcalDays: 0, weightSum: 0, weightCnt: 0,
+        });
+        m++; if (m > 11) { m = 0; y++; }
+      }
+    } else {
+      // Daily buckets up to 31 days, weekly buckets for 3개월 / 6개월
+      const bucketDays = totalDays > 31 ? 7 : 1;
+      const count = Math.ceil(totalDays / bucketDays);
+      for (let i = count - 1; i >= 0; i--) {
+        const endOff = -i * bucketDays;
+        const startOff = Math.max(endOff - (bucketDays - 1), -(totalDays - 1));
+        const startDk = shiftDateKey(today, startOff);
+        const endDk = shiftDateKey(today, endOff);
+        const sp = endDk.split('-').map(Number);
+        buckets.push({
+          startDk, endDk,
+          shortLabel: `${sp[1]}/${sp[2]}`,
+          kcalSum: 0, kcalDays: 0, weightSum: 0, weightCnt: 0,
+        });
+      }
+    }
+    const firstDk = buckets.length ? buckets[0].startDk : today;
+    const findBucket = (dk) => {
+      for (let i = buckets.length - 1; i >= 0; i--) {
+        if (dk >= buckets[i].startDk && dk <= buckets[i].endDk) return buckets[i];
+      }
+      return null;
+    };
+    Object.keys(kcalByDate).forEach(dk => {
+      if (dk < firstDk || dk > today) return;
+      const b = findBucket(dk);
+      if (b) { b.kcalSum += kcalByDate[dk]; b.kcalDays++; }
+    });
+    Object.keys(weightByDate).forEach(dk => {
+      if (dk < firstDk || dk > today) return;
+      const b = findBucket(dk);
+      if (b) { b.weightSum += weightByDate[dk]; b.weightCnt++; }
+    });
+
+    let kcalSumAll = 0, kcalDaysAll = 0, weightCntAll = 0, firstW = null, lastW = null, weightMin = null, weightMax = null;
+    buckets.forEach(b => {
+      b.kcal = b.kcalDays ? b.kcalSum / b.kcalDays : 0;
+      b.weight = b.weightCnt ? Math.round((b.weightSum / b.weightCnt) * 10) / 10 : null;
+      kcalSumAll += b.kcalSum; kcalDaysAll += b.kcalDays;
+      if (b.weight != null) {
+        weightCntAll += b.weightCnt;
+        if (firstW == null) firstW = b.weight;
+        lastW = b.weight;
+        if (weightMin == null || b.weight < weightMin) weightMin = b.weight;
+        if (weightMax == null || b.weight > weightMax) weightMax = b.weight;
+      }
+    });
+    const hasAny = buckets.some(b => b.kcal > 0 || b.weight != null);
+    return {
+      today, buckets, hasAny,
+      kcalDays: kcalDaysAll,
+      avgKcal: kcalDaysAll ? kcalSumAll / kcalDaysAll : 0,
+      weightCnt: weightCntAll, firstW, lastW, weightMin, weightMax,
+    };
+  }
+  function buildWeightKcalSummaryHtml(rangeKey) {
+    const s = buildWeightKcalSeries(rangeKey);
+    if (!s.hasAny) return '';
+    const parts = [];
+    if (s.kcalDays > 0) parts.push(`<span>식단 <b>${s.kcalDays}일</b> · 평균 <b>${fmtVol(Math.round(s.avgKcal))} kcal</b></span>`);
+    if (s.weightCnt > 0) {
+      if (s.firstW != null && s.lastW != null) {
+        const diff = Math.round((s.lastW - s.firstW) * 10) / 10;
+        const sign = diff > 0 ? '+' : '';
+        parts.push(`<span>체중 <b>${fmtNum(s.firstW)} → ${fmtNum(s.lastW)}kg (${sign}${diff.toFixed(1)}kg)</b></span>`);
+      } else {
+        parts.push(`<span>체중 <b>${s.weightCnt}일 기록</b></span>`);
+      }
+    }
+    return parts.join('');
+  }
+  function buildWeightKcalChartSvg(rangeKey) {
+    const key = rangeKey || weightChartRange;
+    const series = buildWeightKcalSeries(key);
+    const days = series.buckets;
     const goalKcal = (settings.dietGoals && settings.dietGoals.kcal) || 2400;
-    const hasAny = days.some(d => d.kcal > 0 || d.weight != null);
-    if (!hasAny) {
-      return `<div class="empty-state" style="padding:46px 12px;font-size:13px;">식단이나 오늘 체중을 기록하면 주간 변화 그래프가 자동으로 그려져요.</div>`;
+    if (!series.hasAny) {
+      const msg = key === '7d'
+        ? '식단이나 오늘 체중을 기록하면 주간 변화 그래프가 자동으로 그려져요.'
+        : '이 기간에 기록이 없어요.<br>식단이나 체중을 기록하면 그래프가 자동으로 그려져요.';
+      return `<div class="empty-state" style="padding:46px 12px;font-size:13px;">${msg}</div>`;
     }
     const W = 340, H = 190, pl = 38, pr = 34, pt = 18, pb = 28;
     const cw = W - pl - pr, ch = H - pt - pb;
@@ -3053,16 +3273,28 @@
     const maxW = wVals.length ? Math.ceil(Math.max(...wVals) + 1) : 80;
     const wRange = Math.max(1, maxW - minW);
     const stepX = cw / days.length;
-    const barW = Math.min(22, stepX * 0.56);
+    const barW = Math.min(22, Math.max(1.5, stepX * 0.58));
+    const barRx = Math.min(5, barW / 2);
     const goalY = pt + ch - (goalKcal / maxK) * ch;
+
+    // Sparse X-axis labels (max 6)
+    const maxLabels = Math.min(6, days.length);
+    const labelIdx = new Set();
+    if (days.length <= maxLabels) {
+      days.forEach((_, i) => labelIdx.add(i));
+    } else {
+      for (let i = 0; i < maxLabels; i++) labelIdx.add(Math.round(i * (days.length - 1) / (maxLabels - 1)));
+    }
 
     const bars = days.map((d, i) => {
       const cx = pl + stepX * i + stepX / 2;
       const bh = Math.max(0, (d.kcal / maxK) * ch);
       const by = pt + ch - bh;
       const color = d.kcal > goalKcal ? 'rgba(239,68,68,.55)' : 'rgba(96,165,250,.55)';
-      return `${d.kcal > 0 ? `<rect x="${(cx - barW / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="5" fill="${color}"/>` : ''}
-        <text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="currentColor" opacity=".6">${d.label}</text>`;
+      const lbl = labelIdx.has(i)
+        ? `<text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="currentColor" opacity=".6">${d.shortLabel}</text>`
+        : '';
+      return `${d.kcal > 0 ? `<rect x="${(cx - barW / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="${barRx.toFixed(1)}" fill="${color}"/>` : ''}${lbl}`;
     }).join('');
 
     const pts = [];
@@ -3073,7 +3305,12 @@
       pts.push({ cx, cy, val: d.weight });
     });
     const linePath = pts.length > 1 ? `<polyline points="${pts.map(p => `${p.cx.toFixed(1)},${p.cy.toFixed(1)}`).join(' ')}" fill="none" stroke="#FB923C" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>` : '';
-    const dots = pts.map(p => `<circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="4" fill="#FB923C"/><text x="${p.cx.toFixed(1)}" y="${Math.max(12, p.cy - 8).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#FB923C">${p.val}</text>`).join('');
+    const showDotVals = pts.length <= 14;
+    const dotR = pts.length > 40 ? 2.2 : (pts.length > 18 ? 3 : 4);
+    const dots = pts.map((p, idx) => {
+      const showVal = showDotVals || idx === 0 || idx === pts.length - 1;
+      return `<circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="${dotR}" fill="#FB923C"/>${showVal ? `<text x="${p.cx.toFixed(1)}" y="${Math.max(12, p.cy - 8).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#FB923C">${fmtNum(p.val)}</text>` : ''}`;
+    }).join('');
 
     return `
       <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:100%;overflow:visible;">
@@ -3086,6 +3323,20 @@
         ${dots}
       </svg>
     `;
+  }
+  function updateWeightChartSection() {
+    const pills = document.getElementById('weight-chart-pills');
+    if (pills) pills.querySelectorAll('[data-weight-range]').forEach(b => {
+      const on = b.dataset.weightRange === weightChartRange;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const lbl = document.getElementById('weight-chart-range-label');
+    if (lbl) lbl.textContent = weightChartRangeLabel(weightChartRange);
+    const wrap = document.getElementById('weight-chart-wrap');
+    if (wrap) wrap.innerHTML = buildWeightKcalChartSvg(weightChartRange);
+    const sum = document.getElementById('weight-chart-summary');
+    if (sum) sum.innerHTML = buildWeightKcalSummaryHtml(weightChartRange);
   }
 
   // ---- Diet Tab & Gemini Vision Analyzer ----
@@ -4302,7 +4553,10 @@
 
       <div class="diet-date-nav">
         <button class="icon-btn fill" id="diet-prev-day" style="width:36px;height:36px;" aria-label="이전 날짜">‹</button>
-        <div class="diet-date-label">${formatDietDateLabel(dietDate)}</div>
+        <div class="diet-date-center">
+          <div class="diet-date-label">${formatDietDateLabel(dietDate)}</div>
+          <button class="icon-btn fill diet-cal-btn" id="diet-cal-btn" aria-label="달력으로 날짜 선택" title="달력으로 날짜 선택">${glyph('calendar', 'glyph-sm')}</button>
+        </div>
         <button class="icon-btn fill" id="diet-next-day" style="width:36px;height:36px;" aria-label="다음 날짜">›</button>
       </div>
 
@@ -4373,6 +4627,83 @@
       <h2 class="sec-title" style="margin:6px 2px 10px;">오늘 기록 (${dayMeals.length}끼)</h2>
       ${mealsHtml}
     `;
+  }
+
+  // ---- Diet Calendar Sheet (v23) ----
+  function dietDatesWithLogs() {
+    const set = new Set();
+    dietLogs.forEach(m => { if (m && m.dateKey) set.add(m.dateKey); });
+    return set;
+  }
+  function openDietCalendarSheet() {
+    const cur = dietDate.split('-').map(Number);
+    let calY = cur[0] || new Date().getFullYear();
+    let calM = (cur[1] || new Date().getMonth() + 1) - 1; // 0-based month
+    const todayKey = localDateKey(Date.now());
+    const pad2 = x => String(x).padStart(2, '0');
+
+    openSheet('식단 달력', `<div id="cal-body"></div>`, (body) => {
+      const wrap = body.querySelector('#cal-body');
+      const renderCal = () => {
+        const logged = dietDatesWithLogs();
+        const firstDow = new Date(calY, calM, 1).getDay(); // 0 = Sun
+        const daysInMonth = new Date(calY, calM + 1, 0).getDate();
+        let cells = '';
+        for (let i = 0; i < firstDow; i++) cells += `<div class="cal-day empty"></div>`;
+        for (let d = 1; d <= daysInMonth; d++) {
+          const dk = `${calY}-${pad2(calM + 1)}-${pad2(d)}`;
+          const has = logged.has(dk);
+          const cls = ['cal-day', has ? 'has-log' : 'no-log'];
+          if (dk === todayKey) cls.push('today');
+          if (dk === dietDate) cls.push('selected');
+          cells += `<button class="${cls.join(' ')}" data-cal-day="${dk}" aria-label="${calY}년 ${calM + 1}월 ${d}일${has ? ' · 식단 기록 있음' : ' · 기록 없음'}">
+            <span>${d}</span><span class="cal-dot"></span>
+          </button>`;
+        }
+        wrap.innerHTML = `
+          <div class="cal-head">
+            <div class="cal-month-label">${calY}년 ${calM + 1}월</div>
+            <div class="cal-nav-group">
+              <button class="cal-today-btn" id="cal-today-btn">오늘</button>
+              <button class="cal-nav-btn" id="cal-prev-m" aria-label="이전 달">‹</button>
+              <button class="cal-nav-btn" id="cal-next-m" aria-label="다음 달">›</button>
+            </div>
+          </div>
+          <div class="cal-weekdays">
+            ${['일', '월', '화', '수', '목', '금', '토'].map((w, i) => `<div class="cal-weekday ${i === 0 ? 'sun' : ''}">${w}</div>`).join('')}
+          </div>
+          <div class="cal-grid">${cells}</div>
+          <div class="cal-legend">
+            <span><i class="lg-has"></i>식단 기록 있는 날</span>
+            <span><i class="lg-none"></i>기록 없는 날</span>
+          </div>
+          <div style="margin-top:10px;font-size:12px;color:var(--quiet);line-height:1.5;">
+            식단이 기록된 날은 색으로 표시돼요. 날짜를 누르면 그 날의 식단을 바로 볼 수 있어요.
+          </div>
+        `;
+        wrap.querySelector('#cal-prev-m').onclick = () => {
+          calM--; if (calM < 0) { calM = 11; calY--; }
+          renderCal();
+        };
+        wrap.querySelector('#cal-next-m').onclick = () => {
+          calM++; if (calM > 11) { calM = 0; calY++; }
+          renderCal();
+        };
+        wrap.querySelector('#cal-today-btn').onclick = () => {
+          const t = new Date();
+          calY = t.getFullYear(); calM = t.getMonth();
+          renderCal();
+        };
+        wrap.querySelectorAll('[data-cal-day]').forEach(btn => {
+          btn.onclick = () => {
+            dietDate = btn.dataset.calDay;
+            closeSheet();
+            renderApp();
+          };
+        });
+      };
+      renderCal();
+    });
   }
 
   // ---- Main Render ----
@@ -4743,6 +5074,8 @@
     } else if (currentTab === 'diet') {
       document.getElementById('diet-prev-day').onclick = () => { dietDate = shiftDateKey(dietDate, -1); renderApp(); };
       document.getElementById('diet-next-day').onclick = () => { dietDate = shiftDateKey(dietDate, 1); renderApp(); };
+      const dietCalBtn = document.getElementById('diet-cal-btn');
+      if (dietCalBtn) dietCalBtn.onclick = openDietCalendarSheet;
       document.getElementById('diet-goal-btn').onclick = openDietGoalSheet;
       document.getElementById('diet-cam-btn').onclick = () => document.getElementById('diet-cam-input').click();
       document.getElementById('diet-gal-btn').onclick = () => document.getElementById('diet-gal-input').click();
@@ -4797,8 +5130,31 @@
         };
       });
     } else if (currentTab === 'stats') {
-      const sel = document.getElementById('stat-ex-select');
-      if (sel) sel.onchange = (e) => { statSelectedEx = e.target.value; renderApp(); };
+      const exSearch = document.getElementById('stat-ex-search');
+      if (exSearch) {
+        const onExSearch = () => {
+          statExQuery = exSearch.value;
+          const clr = document.getElementById('stat-ex-search-clear');
+          if (clr) clr.style.display = statExQuery ? 'inline-flex' : 'none';
+          updateStatsExResults();
+        };
+        exSearch.oninput = onExSearch;
+        exSearch.addEventListener('compositionend', onExSearch);
+      }
+      const exClear = document.getElementById('stat-ex-search-clear');
+      if (exClear) exClear.onclick = () => {
+        statExQuery = '';
+        if (exSearch) { exSearch.value = ''; exSearch.focus(); }
+        exClear.style.display = 'none';
+        updateStatsExResults();
+      };
+      updateStatsExResults();
+      document.querySelectorAll('#weight-chart-pills [data-weight-range]').forEach(btn => {
+        btn.onclick = () => {
+          weightChartRange = btn.dataset.weightRange;
+          updateWeightChartSection();
+        };
+      });
       const bwBtn = document.getElementById('stat-bw-save');
       if (bwBtn) bwBtn.onclick = () => {
         const w = Number(document.getElementById('stat-bw-input').value) || 0;

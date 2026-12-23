@@ -1,6 +1,6 @@
 {
-  "versionCode": 22,
-  "versionName": "1.1.20",
+  "versionCode": 23,
+  "versionName": "1.1.21",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "긴 토스트 화면 잘림 수정, Gemini 503 혼잡 시 백업 모델 자동 전환"
+  "notes": "알림 옛 아이콘 교체, 운동 완료 스크롤 유지, 검색창 테두리 수정, 식단 달력, 1RM 검색, 체중·칼로리 최대 5년+ 추이"
 }
