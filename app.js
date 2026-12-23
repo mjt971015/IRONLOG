@@ -1402,6 +1402,10 @@
         <button class="btn accent block" id="csv-import-btn">${glyph('upload', 'glyph-sm')} Strong CSV 가져오기</button>
         <button class="btn block" id="csv-export-btn">${glyph('download', 'glyph-sm')} 내 기록 CSV 내보내기</button>
       </div>
+      <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--line);text-align:center;font-size:11px;line-height:1.5;color:var(--quiet);">
+        © 2026 Min Jeongtaek · IRONLOG<br>
+        본 앱의 무단 복제·배포·상업적 이용을 금합니다.
+      </div>
     `, (body) => {
       body.querySelector('#set-kg').onclick = () => { settings.unit = 'kg'; saveSettings(); openSettingsSheet(); renderApp(); };
       body.querySelector('#set-lb').onclick = () => { settings.unit = 'lb'; saveSettings(); openSettingsSheet(); renderApp(); };
