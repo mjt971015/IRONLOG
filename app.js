@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 14;
-  const APP_VERSION_NAME = '1.1.12';
+  const APP_VERSION_CODE = 15;
+  const APP_VERSION_NAME = '1.1.13';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -142,14 +142,14 @@
           playTone(ctx, 880, t + off + 0.105, 0.14, { type: 'triangle', gain: 0.07, attack: 0.004 });
         });
       } else {
-        // 세트 체크: 묵직한 저음 "쿵" 락인 사운드 (~0.11초)
-        // 몸통: 사인 + 따뜻한 트라이앵글, 185Hz → 82Hz로 빠르게 떨어지는 저역 펀치
-        [['sine', 0.28], ['triangle', 0.10]].forEach(([type, peak]) => {
+        // 세트 체크: 밝고 균형 잡힌 미드레지스터 마림바/우드팝 사운드 (~0.105초)
+        // 몸통: 사인(0.24) + 부드러운 트라이앵글(0.08), 420Hz(G#4) → 580Hz(D5)로 경쾌하게 상승
+        [['sine', 0.24], ['triangle', 0.08]].forEach(([type, peak]) => {
           const osc = ctx.createOscillator();
           const g = ctx.createGain();
           osc.type = type;
-          osc.frequency.setValueAtTime(185, t);
-          osc.frequency.exponentialRampToValueAtTime(82, t + 0.085);
+          osc.frequency.setValueAtTime(420, t);
+          osc.frequency.exponentialRampToValueAtTime(580, t + 0.085);
           g.gain.setValueAtTime(0.0001, t);
           g.gain.exponentialRampToValueAtTime(peak, t + 0.004);
           g.gain.exponentialRampToValueAtTime(0.0001, t + 0.105);
@@ -158,18 +158,18 @@
           osc.start(t);
           osc.stop(t + 0.12);
         });
-        // 기계식 클릭 트랜지언트: 320Hz → 140Hz 짧은 버스트 (~0.015초), 로우패스 600Hz로 부드럽게
+        // 작고 부드러운 클릭 트랜지언트: 760Hz → 440Hz (~0.012초), 로우패스 1800Hz, 게인 0.05
         const clk = ctx.createOscillator();
         const clkG = ctx.createGain();
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(600, t);
+        lp.frequency.setValueAtTime(1800, t);
         clk.type = 'triangle';
-        clk.frequency.setValueAtTime(320, t);
-        clk.frequency.exponentialRampToValueAtTime(140, t + 0.015);
+        clk.frequency.setValueAtTime(760, t);
+        clk.frequency.exponentialRampToValueAtTime(440, t + 0.012);
         clkG.gain.setValueAtTime(0.0001, t);
-        clkG.gain.exponentialRampToValueAtTime(0.09, t + 0.002);
-        clkG.gain.exponentialRampToValueAtTime(0.0001, t + 0.015);
+        clkG.gain.exponentialRampToValueAtTime(0.05, t + 0.002);
+        clkG.gain.exponentialRampToValueAtTime(0.0001, t + 0.012);
         clk.connect(lp);
         lp.connect(clkG);
         clkG.connect(ctx.destination);
@@ -3130,9 +3130,68 @@
     if (!text) return [];
     const tryParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
     const found = [];
+    const LIST_KEYS = ['candidates', 'items', 'results', 'foods', 'menus', 'data', '영양정보'];
+    const KCAL_KEYS = ['kcal', 'calories', 'energy', '칼로리', '열량', '에너지'];
+    const MACRO_KEYS = ['carbs', 'carbohydrate', 'carbohydrates', '탄수화물', 'protein', 'proteins', '단백질', 'fat', 'fats', '지방'];
+    const NAME_KEYS = ['name', 'menu', 'food', 'title', '메뉴명', '음식명', '이름'];
+    const NESTED_KEYS = ['nutrition', 'nutritionFacts', 'nutrients', 'facts', '영양정보', '영양성분'];
+    const hasVal = (o, keys) => keys.some(k => o[k] !== undefined && o[k] !== null && String(o[k]).trim() !== '');
+    const isNutritionLike = (o) => {
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return false;
+      if (hasVal(o, KCAL_KEYS)) return true;
+      return hasVal(o, MACRO_KEYS) && hasVal(o, NAME_KEYS);
+    };
+    const normalizeKeys = (o) => {
+      let merged = Object.assign({}, o);
+      NESTED_KEYS.forEach(k => {
+        if (o[k] && typeof o[k] === 'object' && !Array.isArray(o[k])) merged = Object.assign(merged, o[k]);
+      });
+      return merged;
+    };
     const collect = (obj) => {
-      const arr = Array.isArray(obj) ? obj : (obj && Array.isArray(obj.candidates) ? obj.candidates : (obj && Array.isArray(obj.items) ? obj.items : (obj && Array.isArray(obj.results) ? obj.results : null)));
-      if (arr) arr.forEach(x => found.push(x));
+      if (Array.isArray(obj)) { obj.forEach(x => collect(x)); return; }
+      if (!obj || typeof obj !== 'object') return;
+      const before = found.length;
+      LIST_KEYS.forEach(k => {
+        const v = obj[k];
+        if (Array.isArray(v)) collect(v);
+        else if (v && typeof v === 'object' && !isNutritionLike(v)) collect(v);
+      });
+      if (found.length === before) {
+        const item = normalizeKeys(obj);
+        if (isNutritionLike(item)) found.push(item);
+      }
+    };
+    // 문자열 리터럴을 고려해 균형 잡힌 JSON 객체/배열 덩어리를 순서대로 뽑아낸다
+    const scanJson = (str) => {
+      const chunks = [];
+      for (let i = 0; i < str.length; i++) {
+        const ch = str[i];
+        if (ch !== '{' && ch !== '[') continue;
+        const stack = [];
+        let inStr = false, esc = false, end = -1;
+        for (let j = i; j < str.length; j++) {
+          const c = str[j];
+          if (inStr) {
+            if (esc) esc = false;
+            else if (c === '\\') esc = true;
+            else if (c === '"') inStr = false;
+            continue;
+          }
+          if (c === '"') { inStr = true; continue; }
+          if (c === '{' || c === '[') stack.push(c);
+          else if (c === '}' || c === ']') {
+            const top = stack.pop();
+            if (!top || (top === '{' && c !== '}') || (top === '[' && c !== ']')) break;
+            if (!stack.length) { end = j; break; }
+          }
+        }
+        if (end > i) {
+          const parsed = tryParse(str.slice(i, end + 1));
+          if (parsed) { chunks.push(parsed); i = end; }
+        }
+      }
+      return chunks;
     };
     const stripped = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
     collect(tryParse(stripped));
@@ -3141,27 +3200,35 @@
       if (codeBlock) collect(tryParse(codeBlock[1].trim()));
     }
     if (!found.length) {
-      const start = stripped.indexOf('[');
-      const end = stripped.lastIndexOf(']');
-      if (start >= 0 && end > start) collect(tryParse(stripped.slice(start, end + 1)));
+      scanJson(stripped).forEach(collect);
     }
-    if (!found.length) {
-      (stripped.match(/\{[\s\S]*?\}/g) || []).forEach(m => collect(tryParse(m)));
-    }
+    const toNum = (v) => {
+      if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+      if (v === null || v === undefined) return 0;
+      const m = String(v).replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+      return m ? Number(m[0]) : 0;
+    };
     const out = found.map(c => {
       if (!c || typeof c !== 'object') return null;
       const pick = (...keys) => { for (const k of keys) { if (c[k] !== undefined && c[k] !== null && c[k] !== '') return c[k]; } return ''; };
-      const name = String(pick('name', 'menu', 'food', 'title') || '').trim();
-      const serving = String(pick('serving', 'servingSize', 'serving_size', 'amount', 'size') || '').trim();
-      const kcal = Math.max(0, Math.round(Number(pick('kcal', 'calories', 'energy')) || 0));
-      const carbs = Math.max(0, Math.round((Number(pick('carbs', 'carbohydrate', 'carbohydrates')) || 0) * 10) / 10);
-      const protein = Math.max(0, Math.round((Number(pick('protein', 'proteins')) || 0) * 10) / 10);
-      const fat = Math.max(0, Math.round((Number(pick('fat', 'fats')) || 0) * 10) / 10);
-      const source = String(pick('source', 'sourceLabel', 'brand') || '').trim();
+      const name = String(pick('name', 'menu', 'food', 'title', '메뉴명', '음식명', '이름') || '').trim();
+      const serving = String(pick('serving', 'servingSize', 'serving_size', 'serving_size_g', 'amount', 'size', '제공량', '1회제공량', '중량') || '').trim();
+      let kcal = Math.max(0, Math.round(toNum(pick(...KCAL_KEYS))));
+      const carbs = Math.max(0, Math.round(toNum(pick('carbs', 'carbohydrate', 'carbohydrates', '탄수화물')) * 10) / 10);
+      const protein = Math.max(0, Math.round(toNum(pick('protein', 'proteins', '단백질')) * 10) / 10);
+      const fat = Math.max(0, Math.round(toNum(pick('fat', 'fats', '지방')) * 10) / 10);
+      if (kcal <= 0 && (carbs || protein || fat)) kcal = Math.max(1, Math.round(carbs * 4 + protein * 4 + fat * 9));
+      const source = String(pick('source', 'sourceLabel', 'brand', '출처', '브랜드') || '').trim() || 'Gemini 추정';
       if (!name || kcal <= 0) return null;
       return { name, serving, kcal, carbs, protein, fat, source };
     }).filter(Boolean);
-    return out.slice(0, 4);
+    const seen = new Set();
+    return out.filter(c => {
+      const key = c.name + '|' + c.serving + '|' + c.kcal;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, 4);
   }
 
   async function searchFoodWithGemini(query) {
@@ -3172,9 +3239,12 @@
     const prompt = [
       '당신은 한국 프랜차이즈·가공식품의 공식 영양성분을 정확히 찾아 주는 영양 정보 검색 도우미입니다.',
       `음식 검색어: "${query}"`,
-      '이 음식/메뉴의 공식 또는 공개 영양성분을 찾아 한국어로 최대 4개의 후보를 JSON 배열로만 답하세요.',
-      '[{"name":"정식 메뉴명","serving":"1회 제공량 (예: 15cm 1개 220g)","kcal":420,"carbs":48,"protein":25,"fat":16,"source":"서브웨이 공식 홈페이지"}]',
-      '실제로 확인된 자료만 넣고, 확실한 정보가 없으면 []로 답하세요. kcal는 정수, carbs/protein/fat는 그램 숫자여야 합니다.',
+      '1) 먼저 검색어의 한국어 맞춤법·띄어쓰기·오타를 자연스럽게 교정해 실제 메뉴명을 추론하세요. 예: "서브웨이폴드포크" → "서브웨이 풀드포크 바비큐 15cm", "빅맥세트" → "맥도날드 빅맥 세트".',
+      '2) 그 메뉴의 공식 또는 공개 영양성분을 찾아 한국어로 최대 4개 후보를 JSON 배열로만 답하세요. 크기·세트 여부 등 선택지가 다르면 후보를 나눠 주세요.',
+      '[{"name":"서브웨이 풀드포크 바비큐 15cm","serving":"15cm 1개 (220g)","kcal":420,"carbs":48,"protein":25,"fat":16,"source":"서브웨이 공식 홈페이지"}]',
+      '3) 공식 수치를 찾으면 source에 실제 출처명(예: "서브웨이 공식 홈페이지")을, 검색 결과 없이 일반적인 레시피·성분으로 추정한 수치는 source에 "Gemini 추정"이라고 적으세요.',
+      '4) 자료를 못 찾았더라도 절대 빈 배열 []로 포기하지 말고, 가장 현실적인 영양성분 1~4개를 반드시 채워 답하세요. 음식이 아닌 입력일 때만 []로 답하세요.',
+      '5) 응답은 위 형식의 유효한 JSON 배열만 출력하세요. kcal는 정수, carbs/protein/fat는 그램 숫자, name·serving·source는 문자열이어야 합니다.',
     ].join('\n');
     const callGemini = async (useGrounding) => {
       const payload = {
@@ -3189,39 +3259,80 @@
       });
       if (!res.ok) {
         const errTxt = await res.text().catch(() => '');
-        const err = new Error(`API 오류 (${res.status}): ${errTxt.slice(0, 140)}`);
+        let detail = errTxt;
+        try {
+          const j = JSON.parse(errTxt);
+          if (j && j.error) detail = j.error.message || j.error.status || errTxt;
+        } catch {}
+        detail = String(detail || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+        const err = new Error(`API 오류 (${res.status})${detail ? `: ${detail}` : ''}`);
         err.status = res.status;
         throw err;
       }
       return await res.json();
     };
-    let data;
+    const textOf = (d) => (d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts || [])
+      .map(p => p.text || '').join('').trim();
+    let data = null;
     try {
       data = await callGemini(true);
     } catch (err) {
-      // 일부 모델이 google_search 그라운딩을 거부하면 도구 없이 다시 요청
-      if (err && (err.status === 400 || err.status === 404)) data = await callGemini(false);
-      else throw err;
+      // google_search 그라운딩이 400/403/404/429/5xx 등 어떤 이유로든 실패하면 도구 없는 일반 호출로 폴백
+      data = null;
     }
-    const rawText = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts || [])
-      .map(p => p.text || '').join('').trim();
-    return parseNutritionCandidates(rawText);
+    let results = data ? parseNutritionCandidates(textOf(data)) : [];
+    if (!results.length) {
+      // 그라운딩 실패 또는 빈/해석 불가 응답 → tools 없이 responseMimeType:'application/json'으로 다시 요청
+      data = await callGemini(false); // 여기서도 실패하면 그 오류를 그대로 던짐
+      results = parseNutritionCandidates(textOf(data));
+    }
+    return results;
   }
 
   async function searchFoodWithOpenFoodFacts(query) {
-    const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=5&fields=product_name,product_name_ko,serving_size,nutriments,brands`;
-    const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
-    if (!res.ok) throw new Error('Open Food Facts 오류 (' + res.status + ')');
-    const data = await res.json();
+    const fields = 'product_name,product_name_ko,serving_size,nutriments,brands';
+    const fetchProducts = async (q) => {
+      const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=5&fields=${fields}`;
+      const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 7000) : null;
+      try {
+        const res = await fetch(url, { headers: { 'Accept': 'application/json' }, signal: ctrl ? ctrl.signal : undefined });
+        if (!res.ok) {
+          const err = new Error('Open Food Facts 오류 (' + res.status + ')');
+          err.status = res.status;
+          throw err;
+        }
+        const bodyText = await res.text();
+        try { return JSON.parse(bodyText); } catch { throw new Error('Open Food Facts 응답 형식 오류'); }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+    let data;
+    try {
+      data = await fetchProducts(query);
+    } catch (err) {
+      // 503/429(일시적 과부하)은 잠시 후 한 번만 재시도, 그 외에는 바로 안내 단계로 넘어감
+      if (err && (err.status === 503 || err.status === 429)) {
+        await new Promise(r => setTimeout(r, 500));
+        data = await fetchProducts(query);
+      } else {
+        throw err;
+      }
+    }
+    const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
     const tokens = String(query || '').toLowerCase().split(/\s+/).map(t => t.trim()).filter(t => t.length >= 2);
-    const products = Array.isArray(data.products) ? data.products : [];
+    const compactTokens = tokens.map(norm);
+    const products = Array.isArray(data && data.products) ? data.products : [];
     const out = [];
     products.forEach(p => {
       const brand = String(p.brands || '').split(',').map(s => s.trim()).filter(Boolean)[0] || '';
       const nm = String(p.product_name_ko || p.product_name || '').trim();
       if (!nm) return;
-      const hay = (nm + ' ' + String(p.brands || '')).toLowerCase();
-      if (tokens.length && !tokens.some(t => hay.includes(t))) return;
+      const hay = nm + ' ' + String(p.brands || '');
+      const hayL = hay.toLowerCase();
+      const hayC = norm(hay);
+      if (tokens.length && !tokens.some(t => hayL.includes(t)) && !compactTokens.some(t => t && hayC.includes(t))) return;
       const n = p.nutriments || {};
       const num = (...keys) => { for (const k of keys) { const v = Number(n[k]); if (Number.isFinite(v) && v > 0) return v; } return 0; };
       const kcalServing = num('energy-kcal_serving');
@@ -3252,18 +3363,31 @@
     const q = String(query || '').trim();
     const hasKey = !!(settings.geminiKey || '').trim();
     if (!q) return { results: [], note: '검색할 음식명을 입력해 주세요', noKey: !hasKey };
+    let geminiErrMsg = '';
     if (hasKey) {
       try {
         const results = await searchFoodWithGemini(q);
         if (results.length) return { results, noKey: false };
-      } catch (err) { /* Gemini 실패 시 공개 DB로 이어서 시도 */ }
+      } catch (err) {
+        geminiErrMsg = (err && err.message) ? String(err.message) : String(err || '알 수 없는 오류');
+        if (geminiErrMsg === 'NO_KEY') geminiErrMsg = 'API 키 없음';
+      }
     }
+    let offErrMsg = '';
     try {
       const results = await searchFoodWithOpenFoodFacts(q);
       if (results.length) return { results, noKey: false };
-    } catch (err) { /* 무시하고 아래 안내 */ }
+    } catch (err) {
+      offErrMsg = (err && err.message) ? String(err.message) : String(err || '알 수 없는 오류');
+    }
     if (!hasKey) {
       return { results: [], noKey: true, note: '프랜차이즈 공식 메뉴 검색은 설정에서 무료 Gemini API 키를 넣어 주세요' };
+    }
+    if (geminiErrMsg) {
+      return { results: [], noKey: false, note: `Gemini 검색 오류 (${geminiErrMsg}). 설정의 API 키/모델을 확인하거나 직접 입력해 주세요` };
+    }
+    if (offErrMsg) {
+      return { results: [], noKey: false, note: `영양정보를 찾지 못했어요 (Open Food Facts 오류: ${offErrMsg}). 다른 이름으로 검색하거나 직접 입력해 주세요` };
     }
     return { results: [], noKey: false, note: '영양정보를 찾지 못했어요. 다른 이름으로 검색하거나 직접 입력해 주세요' };
   }
