@@ -1474,6 +1474,22 @@ input:focus, select:focus, textarea:focus {
   grid-template-columns: repeat(4, 1fr);
   gap: 8px;
 }
+.rest-custom-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 10px;
+}
+.rest-custom-row .rest-custom-input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  font-weight: 700;
+}
+.rest-custom-row .rest-custom-apply {
+  flex-shrink: 0;
+  padding: 0 20px;
+}
 .set-pr-dot {
   position: absolute;
   top: -5px;

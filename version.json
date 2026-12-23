@@ -1,6 +1,6 @@
 {
-  "versionCode": 12,
-  "versionName": "1.1.10",
+  "versionCode": 13,
+  "versionName": "1.1.11",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "이전 기록은 이전 열에만 표시, 묵직한 저음 세트 체크 효과음"
+  "notes": "휴식 타이머 사용자 직접 입력(초) 추가"
 }

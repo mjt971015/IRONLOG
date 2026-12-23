@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 12;
-  const APP_VERSION_NAME = '1.1.10';
+  const APP_VERSION_CODE = 13;
+  const APP_VERSION_NAME = '1.1.11';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -823,7 +823,7 @@
 
   function getExRestSec(exId) {
     const custom = settings.exRestMap && Number(settings.exRestMap[exId]);
-    if (custom >= 10) return custom;
+    if (custom >= 5) return custom;
     return Number(settings.restSec) || 90;
   }
 
@@ -1081,7 +1081,7 @@
                 <h3 class="log-ex-name" data-act="detail">${esc(meta.ko)}${exHasPR ? `<span class="pr-badge">🏆 PR</span>` : ''}</h3>
                 <div class="log-ex-sub" style="display:flex;align-items:center;flex-wrap:wrap;gap:2px;">
                   <span>${esc(window.EQUIP_LABELS[meta.equip] || '')} · ${esc(meta.sub || window.PART_LABELS[meta.part] || '')}${bestSession1RM > 0 ? ` · e1RM ${bestSession1RM.toFixed(1)}${settings.unit}` : ''}</span>
-                  <button class="ex-rest-pill ${customRest >= 10 ? 'custom' : ''}" data-act="ex-rest" title="이 종목 기본 휴식시간 설정">⏱ ${restSecForEx}초</button>
+                  <button class="ex-rest-pill ${customRest >= 5 ? 'custom' : ''}" data-act="ex-rest" title="이 종목 기본 휴식시간 설정">⏱ ${restSecForEx}초</button>
                 </div>
               </div>
             </div>
@@ -1177,8 +1177,31 @@
             <div class="ex-rest-grid">
               ${presets.map(secOpt => `<button class="rpe-chip ${curCustom === secOpt ? 'active' : ''}" data-pick-exrest="${secOpt}">${secOpt}초</button>`).join('')}
             </div>
+            <div class="rest-custom-row">
+              <input type="number" class="input rest-custom-input" id="ex-rest-custom-input" inputmode="numeric" min="5" max="1800" step="1" placeholder="직접 입력 (초) · 예: 75" value="${curCustom >= 5 ? curCustom : ''}" aria-label="휴식시간 직접 입력 (초)">
+              <button class="btn primary rest-custom-apply" id="ex-rest-custom-apply">적용</button>
+            </div>
             <button class="btn block" style="margin-top:12px;" data-pick-exrest="0">전체 기본값(${settings.restSec}초) 사용</button>
           `, (sBody) => {
+            const applyCustomExRest = () => {
+              const raw = sBody.querySelector('#ex-rest-custom-input').value.trim();
+              const v = Number(raw);
+              if (raw === '' || !Number.isInteger(v) || v < 5 || v > 1800) {
+                showToast('5~1800초 사이 숫자를 입력해 주세요');
+                return;
+              }
+              if (!settings.exRestMap || typeof settings.exRestMap !== 'object') settings.exRestMap = {};
+              settings.exRestMap[item.id] = v;
+              saveSettings();
+              closeSheet();
+              renderLogger();
+              showToast(`${meta.ko} 휴식시간 ${v}초로 저장!`);
+            };
+            const customInp = sBody.querySelector('#ex-rest-custom-input');
+            sBody.querySelector('#ex-rest-custom-apply').onclick = applyCustomExRest;
+            customInp.onkeydown = (e) => {
+              if (e.key === 'Enter') { e.preventDefault(); applyCustomExRest(); }
+            };
             sBody.querySelectorAll('[data-pick-exrest]').forEach(btn => {
               btn.onclick = () => {
                 const v = Number(btn.dataset.pickExrest);
@@ -1931,6 +1954,10 @@
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           ${[45, 60, 90, 120, 180].map(s => `<button class="chip in-sheet ${settings.restSec === s ? 'active' : ''}" data-rest-set="${s}">${s}초</button>`).join('')}
         </div>
+        <div class="rest-custom-row" style="margin-top:8px;">
+          <input type="number" class="input rest-custom-input" id="set-rest-custom-input" inputmode="numeric" min="5" max="1800" step="1" placeholder="직접 입력 (초) · 예: 75" value="${[45, 60, 90, 120, 180].includes(Number(settings.restSec)) ? '' : (Number(settings.restSec) || '')}" aria-label="기본 휴식시간 직접 입력 (초)">
+          <button class="btn primary rest-custom-apply" id="set-rest-custom-apply">적용</button>
+        </div>
       </div>
       <hr class="setting-divider">
       <div class="field" style="margin-bottom:0;">
@@ -2029,6 +2056,23 @@
       body.querySelectorAll('[data-rest-set]').forEach(b => {
         b.onclick = () => { settings.restSec = Number(b.dataset.restSet); saveSettings(); openSettingsSheet(); };
       });
+      const applyCustomGlobalRest = () => {
+        const raw = document.getElementById('set-rest-custom-input').value.trim();
+        const v = Number(raw);
+        if (raw === '' || !Number.isInteger(v) || v < 5 || v > 1800) {
+          showToast('5~1800초 사이 숫자를 입력해 주세요');
+          return;
+        }
+        settings.restSec = v;
+        saveSettings();
+        openSettingsSheet();
+        if (loggerOpen) renderLogger();
+        showToast(`기본 휴식시간 ${v}초로 저장!`);
+      };
+      body.querySelector('#set-rest-custom-apply').onclick = applyCustomGlobalRest;
+      body.querySelector('#set-rest-custom-input').onkeydown = (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); applyCustomGlobalRest(); }
+      };
       body.querySelector('#set-show-images').onchange = (e) => {
         settings.showImages = !!e.target.checked;
         saveSettings();
