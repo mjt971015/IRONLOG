@@ -524,9 +524,15 @@
     }, 1000);
   }
 
-  function startRestTimer(seconds, exName) {
+  function startRestTimer(seconds, exName, exIdx, setIdx) {
     const total = Math.max(10, Number(seconds) || settings.restSec || 90);
-    restState = { endAt: Date.now() + total * 1000, totalSec: total, exName: exName || '' };
+    restState = {
+      endAt: Date.now() + total * 1000,
+      totalSec: total,
+      exName: exName || '',
+      exIdx: typeof exIdx === 'number' ? exIdx : null,
+      setIdx: typeof setIdx === 'number' ? setIdx : null,
+    };
     clearInterval(restTimer);
     renderRestBar();
     syncActiveNotification();
@@ -537,6 +543,7 @@
         restState = null;
         clearInterval(restTimer);
         renderRestBar();
+        if (loggerOpen) renderLogger();
         showToast('휴식 끝! 다음 세트 가볼까요?');
         try { if (navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch {}
         syncActiveNotification({ alert: true, restFinished: true });
@@ -548,12 +555,27 @@
 
   function renderRestBar() {
     const el = document.getElementById('rest-bar');
+    const inlineEl = document.getElementById('inline-rest-bar');
     if (!restState || !loggerOpen) {
-      el.classList.add('hidden');
+      if (el) el.classList.add('hidden');
+      if (inlineEl) inlineEl.remove();
       return;
     }
     const left = Math.max(0, Math.ceil((restState.endAt - Date.now()) / 1000));
     const pct = Math.min(100, Math.max(0, (left / restState.totalSec) * 100));
+    if (inlineEl) {
+      if (el) el.classList.add('hidden');
+      const t = document.getElementById('inline-rest-time');
+      if (t) t.textContent = fmtDuration(left);
+      const p = document.getElementById('inline-rest-prog');
+      if (p) p.style.width = `${pct}%`;
+      return;
+    }
+    if (restState.exIdx != null && restState.setIdx != null) {
+      if (el) el.classList.add('hidden');
+      return;
+    }
+    if (!el) return;
     el.classList.remove('hidden');
     el.innerHTML = `
       <div>
@@ -642,14 +664,32 @@
         if (s.type === 'N') { normalCount++; label = String(normalCount); }
         const p = prev[sIdx];
         const prevTxt = p ? (isTime ? `${p.w || 0}초` : `${p.w || 0}${isCardio ? '분' : ''}×${p.r || 0}`) : '-';
+        const showInlineRest = restState && restState.exIdx === exIdx && restState.setIdx === sIdx;
+        const left = showInlineRest ? Math.max(0, Math.ceil((restState.endAt - Date.now()) / 1000)) : 0;
+        const pct = showInlineRest ? Math.min(100, Math.max(0, (left / restState.totalSec) * 100)) : 0;
         return `
           <div class="set-row ${s.done ? 'done' : ''}" data-ex="${exIdx}" data-set="${sIdx}">
-            <button class="set-type-btn ${s.type}" data-act="type" title="세트 유형">${label}</button>
+            <button class="set-type-btn ${s.type}" data-act="type" title="세트 유형 선택">${label}</button>
             <div class="set-prev">${esc(prevTxt)}</div>
             <input class="set-input" type="number" step="0.5" inputmode="decimal" data-field="w" value="${esc(s.w)}" placeholder="${p ? esc(p.w) : '0'}">
             <input class="set-input" type="${isTime ? 'text' : 'number'}" step="1" inputmode="${isTime ? 'text' : 'numeric'}" data-field="r" value="${esc(s.r)}" placeholder="${p ? esc(p.r) : '0'}">
+            <button class="set-rpe-btn ${s.rpe ? 'has-val' : ''}" data-act="rpe" title="RPE 선택">${s.rpe ? esc(s.rpe) : '-'}</button>
             <button class="set-check-btn" data-act="done" aria-label="세트 완료">${glyph('check', 'glyph-sm')}</button>
           </div>
+          ${showInlineRest ? `
+            <div class="inline-rest-bar" id="inline-rest-bar">
+              <div class="inline-rest-left">
+                <span class="inline-rest-label">휴식</span>
+                <span class="inline-rest-time" id="inline-rest-time">${fmtDuration(left)}</span>
+              </div>
+              <div class="inline-rest-actions">
+                <button class="inline-rest-btn" data-irest="minus">-15초</button>
+                <button class="inline-rest-btn" data-irest="plus">+15초</button>
+                <button class="inline-rest-btn skip" data-irest="skip">건너뛰기</button>
+              </div>
+              <div class="inline-rest-prog" id="inline-rest-prog" style="width:${pct}%"></div>
+            </div>
+          ` : ''}
         `;
       }).join('');
 
@@ -670,7 +710,7 @@
           </div>
           <input class="log-note-input" data-act="note" placeholder="기구 세팅/메모 (예: 의자 4번, 맥그립)" value="${esc(item.note || '')}">
           <div class="set-grid-head">
-            <div>세트</div><div>이전 기록</div><div>${col1}</div><div>${col2}</div><div>완료</div>
+            <div>세트</div><div>이전</div><div>${col1}</div><div>${col2}</div><div>RPE</div><div>완료</div>
           </div>
           ${rows}
           <div class="log-ex-footer">
@@ -781,12 +821,92 @@
       card.querySelectorAll('.set-row').forEach(row => {
         const sIdx = Number(row.dataset.set);
         const s = item.sets[sIdx];
-        const cycle = ['N', 'W', 'D', 'F'];
-        row.querySelector('[data-act="type"]').onclick = () => {
-          s.type = cycle[(cycle.indexOf(s.type) + 1) % cycle.length];
-          saveActive();
-          renderLogger();
+        row.querySelector('[data-act="type"]').onclick = (ev) => {
+          ev.stopPropagation();
+          const oldBack = document.getElementById('set-type-pop-backdrop');
+          const oldPop = document.getElementById('set-type-popover');
+          if (oldBack) oldBack.remove();
+          if (oldPop) oldPop.remove();
+          const rect = ev.currentTarget.getBoundingClientRect();
+          const backdrop = document.createElement('div');
+          backdrop.id = 'set-type-pop-backdrop';
+          backdrop.className = 'set-type-pop-backdrop';
+          const pop = document.createElement('div');
+          pop.id = 'set-type-popover';
+          pop.className = 'set-type-popover';
+          const left = Math.min(window.innerWidth - 170, Math.max(10, rect.left));
+          const top = (rect.bottom + 210 > window.innerHeight) ? Math.max(10, rect.top - 190) : (rect.bottom + 6);
+          pop.style.left = `${left}px`;
+          pop.style.top = `${top}px`;
+          const opts = [
+            { code: 'N', badge: String(sIdx + 1), label: '일반 세트' },
+            { code: 'W', badge: 'W', label: '워밍업' },
+            { code: 'D', badge: 'D', label: '드롭 세트' },
+            { code: 'F', badge: 'F', label: '실패' },
+          ];
+          pop.innerHTML = `
+            ${opts.map(o => `
+              <button class="set-type-pop-item ${s.type === o.code ? 'active' : ''}" data-pick-type="${o.code}">
+                <span class="set-type-pop-badge ${o.code}">${o.badge}</span>
+                <span>${o.label}</span>
+              </button>
+            `).join('')}
+            ${item.sets.length > 1 ? `
+              <div class="set-type-pop-divider"></div>
+              <button class="set-type-pop-item" data-pick-del="1" style="color:var(--red);">
+                <span class="set-type-pop-badge del">×</span>
+                <span>세트 삭제</span>
+              </button>
+            ` : ''}
+          `;
+          const closePop = () => { backdrop.remove(); pop.remove(); };
+          backdrop.onclick = closePop;
+          pop.querySelectorAll('[data-pick-type]').forEach(btn => {
+            btn.onclick = () => {
+              s.type = btn.dataset.pickType;
+              saveActive();
+              closePop();
+              renderLogger();
+            };
+          });
+          const delThis = pop.querySelector('[data-pick-del]');
+          if (delThis) delThis.onclick = () => {
+            item.sets.splice(sIdx, 1);
+            if (restState && restState.exIdx === exIdx && restState.setIdx === sIdx) {
+              restState = null; clearInterval(restTimer);
+              syncActiveNotification();
+            }
+            saveActive();
+            closePop();
+            renderLogger();
+          };
+          document.body.appendChild(backdrop);
+          document.body.appendChild(pop);
         };
+        const rpeBtn = row.querySelector('[data-act="rpe"]');
+        if (rpeBtn) {
+          rpeBtn.onclick = () => {
+            const vals = ['6', '6.5', '7', '7.5', '8', '8.5', '9', '9.5', '10'];
+            openSheet('RPE 선택 (운동 강도)', `
+              <div style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin-bottom:12px;">
+                <b>10</b> = 한계 · <b>9</b> = 1회 여유 · <b>8</b> = 2회 여유 · <b>7</b> = 3회 여유
+              </div>
+              <div class="rpe-grid">
+                ${vals.map(v => `<button class="rpe-chip ${String(s.rpe || '') === v ? 'active' : ''}" data-pick-rpe="${v}">${v}</button>`).join('')}
+                <button class="rpe-chip ${!s.rpe ? 'active' : ''}" data-pick-rpe="" style="font-size:12px;color:var(--quiet);">없음</button>
+              </div>
+            `, (sBody) => {
+              sBody.querySelectorAll('[data-pick-rpe]').forEach(btn => {
+                btn.onclick = () => {
+                  s.rpe = btn.dataset.pickRpe;
+                  saveActive();
+                  closeSheet();
+                  renderLogger();
+                };
+              });
+            });
+          };
+        }
         row.querySelectorAll('input').forEach(inp => {
           inp.oninput = () => {
             s[inp.dataset.field] = inp.value;
@@ -804,14 +924,40 @@
             if (p && p.r) s.r = String(p.r);
           }
           saveActive();
-          renderLogger();
           if (s.done && settings.autoRest) {
-            startRestTimer(settings.restSec, meta.ko);
+            startRestTimer(settings.restSec, meta.ko, exIdx, sIdx);
+          } else if (!s.done && restState && restState.exIdx === exIdx && restState.setIdx === sIdx) {
+            restState = null; clearInterval(restTimer);
+            syncActiveNotification();
           } else {
             syncActiveNotification();
           }
+          renderLogger();
         };
       });
+
+      const iRest = card.querySelector('#inline-rest-bar');
+      if (iRest) {
+        iRest.querySelectorAll('[data-irest]').forEach(b => {
+          b.onclick = () => {
+            if (!restState) return;
+            const act = b.dataset.irest;
+            if (act === 'minus') {
+              restState.endAt -= 15000;
+              if (restState.endAt <= Date.now()) {
+                restState = null; clearInterval(restTimer); renderLogger(); syncActiveNotification(); return;
+              }
+            } else if (act === 'plus') {
+              restState.endAt += 15000;
+              restState.totalSec = Math.max(restState.totalSec, Math.ceil((restState.endAt - Date.now()) / 1000));
+            } else if (act === 'skip') {
+              restState = null; clearInterval(restTimer); renderLogger(); syncActiveNotification(); return;
+            }
+            renderRestBar();
+            syncActiveNotification();
+          };
+        });
+      }
     });
 
     renderRestBar();
@@ -871,7 +1017,7 @@
     const completed = activeWorkout.exercises.map(ex => ({
       id: ex.id,
       note: ex.note || '',
-      sets: ex.sets.filter(s => s.done).map(s => ({ type: s.type, w: s.w || '0', r: s.r || '0' })),
+      sets: ex.sets.filter(s => s.done).map(s => ({ type: s.type, w: s.w || '0', r: s.r || '0', ...(s.rpe ? { rpe: s.rpe } : {}) })),
     })).filter(ex => ex.sets.length > 0);
 
     if (!completed.length) {
