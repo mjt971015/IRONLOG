@@ -3077,7 +3077,7 @@
     return `${ex.ko || ''} ${ex.en || ''} ${ex.sub || ''} ${ex.aliases || ''}`;
   }
   function toChosung(str) {
-    const CHO = 'ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ';
+    const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
     let out = '';
     for (const ch of String(str || '')) {
       const code = ch.charCodeAt(0);
@@ -3177,7 +3177,8 @@
         buckets.push({
           startDk: `${y}-${pad2(m + 1)}-01`,
           endDk: `${y}-${pad2(m + 1)}-${pad2(lastDay)}`,
-          shortLabel: `${m + 1}월`,
+          shortLabel: `${String(y).slice(2)}.${m + 1}`,
+          isMonthly: true,
           kcalSum: 0, kcalDays: 0, weightSum: 0, weightCnt: 0,
         });
         m++; if (m > 11) { m = 0; y++; }
@@ -3195,6 +3196,7 @@
         buckets.push({
           startDk, endDk,
           shortLabel: `${sp[1]}/${sp[2]}`,
+          isMonthly: false,
           kcalSum: 0, kcalDays: 0, weightSum: 0, weightCnt: 0,
         });
       }
@@ -3277,8 +3279,9 @@
     const barRx = Math.min(5, barW / 2);
     const goalY = pt + ch - (goalKcal / maxK) * ch;
 
-    // Sparse X-axis labels (max 6)
-    const maxLabels = Math.min(6, days.length);
+    // Sparse X-axis labels (max 5 for monthly so labels span different months)
+    const monthly = !!(days[0] && days[0].isMonthly);
+    const maxLabels = Math.min(monthly ? 5 : 6, days.length);
     const labelIdx = new Set();
     if (days.length <= maxLabels) {
       days.forEach((_, i) => labelIdx.add(i));
