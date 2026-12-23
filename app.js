@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 13;
-  const APP_VERSION_NAME = '1.1.11';
+  const APP_VERSION_CODE = 14;
+  const APP_VERSION_NAME = '1.1.12';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -28,6 +28,7 @@
   let restState = null; // { endAt, totalSec, exName }
   let wakeLockSentinel = null;
   let toastTimer = null;
+  let toastFadeTimer = null;
 
   // Filters
   let exQuery = '';
@@ -81,8 +82,15 @@
     const el = document.getElementById('toast');
     el.textContent = msg;
     el.classList.remove('hidden');
+    el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 2200);
+    clearTimeout(toastFadeTimer);
+    toastTimer = setTimeout(() => {
+      el.classList.remove('show');
+      toastFadeTimer = setTimeout(() => {
+        if (!el.classList.contains('show')) el.textContent = '';
+      }, 500);
+    }, 1600);
   }
 
   // ---- Sound Effects (Web Audio API, synthesized — no external files) ----
@@ -3116,6 +3124,150 @@
       reader.readAsDataURL(file);
     });
   }
+  // ---- Food Nutrition Search (Gemini Google Search grounding + Open Food Facts) ----
+  function parseNutritionCandidates(rawText) {
+    const text = String(rawText || '').trim();
+    if (!text) return [];
+    const tryParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+    const found = [];
+    const collect = (obj) => {
+      const arr = Array.isArray(obj) ? obj : (obj && Array.isArray(obj.candidates) ? obj.candidates : (obj && Array.isArray(obj.items) ? obj.items : (obj && Array.isArray(obj.results) ? obj.results : null)));
+      if (arr) arr.forEach(x => found.push(x));
+    };
+    const stripped = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+    collect(tryParse(stripped));
+    if (!found.length) {
+      const codeBlock = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      if (codeBlock) collect(tryParse(codeBlock[1].trim()));
+    }
+    if (!found.length) {
+      const start = stripped.indexOf('[');
+      const end = stripped.lastIndexOf(']');
+      if (start >= 0 && end > start) collect(tryParse(stripped.slice(start, end + 1)));
+    }
+    if (!found.length) {
+      (stripped.match(/\{[\s\S]*?\}/g) || []).forEach(m => collect(tryParse(m)));
+    }
+    const out = found.map(c => {
+      if (!c || typeof c !== 'object') return null;
+      const pick = (...keys) => { for (const k of keys) { if (c[k] !== undefined && c[k] !== null && c[k] !== '') return c[k]; } return ''; };
+      const name = String(pick('name', 'menu', 'food', 'title') || '').trim();
+      const serving = String(pick('serving', 'servingSize', 'serving_size', 'amount', 'size') || '').trim();
+      const kcal = Math.max(0, Math.round(Number(pick('kcal', 'calories', 'energy')) || 0));
+      const carbs = Math.max(0, Math.round((Number(pick('carbs', 'carbohydrate', 'carbohydrates')) || 0) * 10) / 10);
+      const protein = Math.max(0, Math.round((Number(pick('protein', 'proteins')) || 0) * 10) / 10);
+      const fat = Math.max(0, Math.round((Number(pick('fat', 'fats')) || 0) * 10) / 10);
+      const source = String(pick('source', 'sourceLabel', 'brand') || '').trim();
+      if (!name || kcal <= 0) return null;
+      return { name, serving, kcal, carbs, protein, fat, source };
+    }).filter(Boolean);
+    return out.slice(0, 4);
+  }
+
+  async function searchFoodWithGemini(query) {
+    const apiKey = (settings.geminiKey || '').trim();
+    if (!apiKey) throw new Error('NO_KEY');
+    const model = settings.geminiModel || 'gemini-3.5-flash-lite';
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const prompt = [
+      '당신은 한국 프랜차이즈·가공식품의 공식 영양성분을 정확히 찾아 주는 영양 정보 검색 도우미입니다.',
+      `음식 검색어: "${query}"`,
+      '이 음식/메뉴의 공식 또는 공개 영양성분을 찾아 한국어로 최대 4개의 후보를 JSON 배열로만 답하세요.',
+      '[{"name":"정식 메뉴명","serving":"1회 제공량 (예: 15cm 1개 220g)","kcal":420,"carbs":48,"protein":25,"fat":16,"source":"서브웨이 공식 홈페이지"}]',
+      '실제로 확인된 자료만 넣고, 확실한 정보가 없으면 []로 답하세요. kcal는 정수, carbs/protein/fat는 그램 숫자여야 합니다.',
+    ].join('\n');
+    const callGemini = async (useGrounding) => {
+      const payload = {
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: useGrounding ? { temperature: 0.2 } : { responseMimeType: 'application/json', temperature: 0.2 },
+      };
+      if (useGrounding) payload.tools = [{ google_search: {} }];
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const errTxt = await res.text().catch(() => '');
+        const err = new Error(`API 오류 (${res.status}): ${errTxt.slice(0, 140)}`);
+        err.status = res.status;
+        throw err;
+      }
+      return await res.json();
+    };
+    let data;
+    try {
+      data = await callGemini(true);
+    } catch (err) {
+      // 일부 모델이 google_search 그라운딩을 거부하면 도구 없이 다시 요청
+      if (err && (err.status === 400 || err.status === 404)) data = await callGemini(false);
+      else throw err;
+    }
+    const rawText = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts || [])
+      .map(p => p.text || '').join('').trim();
+    return parseNutritionCandidates(rawText);
+  }
+
+  async function searchFoodWithOpenFoodFacts(query) {
+    const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=5&fields=product_name,product_name_ko,serving_size,nutriments,brands`;
+    const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+    if (!res.ok) throw new Error('Open Food Facts 오류 (' + res.status + ')');
+    const data = await res.json();
+    const tokens = String(query || '').toLowerCase().split(/\s+/).map(t => t.trim()).filter(t => t.length >= 2);
+    const products = Array.isArray(data.products) ? data.products : [];
+    const out = [];
+    products.forEach(p => {
+      const brand = String(p.brands || '').split(',').map(s => s.trim()).filter(Boolean)[0] || '';
+      const nm = String(p.product_name_ko || p.product_name || '').trim();
+      if (!nm) return;
+      const hay = (nm + ' ' + String(p.brands || '')).toLowerCase();
+      if (tokens.length && !tokens.some(t => hay.includes(t))) return;
+      const n = p.nutriments || {};
+      const num = (...keys) => { for (const k of keys) { const v = Number(n[k]); if (Number.isFinite(v) && v > 0) return v; } return 0; };
+      const kcalServing = num('energy-kcal_serving');
+      const kcal = kcalServing || num('energy-kcal_100g');
+      if (!(kcal > 0)) return;
+      const perServing = !!kcalServing;
+      const carbs = num(perServing ? 'carbohydrates_serving' : 'carbohydrates_100g');
+      const protein = num(perServing ? 'proteins_serving' : 'proteins_100g');
+      const fat = num(perServing ? 'fat_serving' : 'fat_100g');
+      const serving = String(p.serving_size || '').trim() || (perServing ? '1회 제공량' : '100g당');
+      const source = brand ? `Open Food Facts · ${brand}` : 'Open Food Facts';
+      if (!out.some(x => x.name === nm)) {
+        out.push({
+          name: nm,
+          serving,
+          kcal: Math.max(0, Math.round(kcal)),
+          carbs: Math.max(0, Math.round(carbs * 10) / 10),
+          protein: Math.max(0, Math.round(protein * 10) / 10),
+          fat: Math.max(0, Math.round(fat * 10) / 10),
+          source,
+        });
+      }
+    });
+    return out.slice(0, 4);
+  }
+
+  async function searchFoodNutrition(query) {
+    const q = String(query || '').trim();
+    const hasKey = !!(settings.geminiKey || '').trim();
+    if (!q) return { results: [], note: '검색할 음식명을 입력해 주세요', noKey: !hasKey };
+    if (hasKey) {
+      try {
+        const results = await searchFoodWithGemini(q);
+        if (results.length) return { results, noKey: false };
+      } catch (err) { /* Gemini 실패 시 공개 DB로 이어서 시도 */ }
+    }
+    try {
+      const results = await searchFoodWithOpenFoodFacts(q);
+      if (results.length) return { results, noKey: false };
+    } catch (err) { /* 무시하고 아래 안내 */ }
+    if (!hasKey) {
+      return { results: [], noKey: true, note: '프랜차이즈 공식 메뉴 검색은 설정에서 무료 Gemini API 키를 넣어 주세요' };
+    }
+    return { results: [], noKey: false, note: '영양정보를 찾지 못했어요. 다른 이름으로 검색하거나 직접 입력해 주세요' };
+  }
+
   async function analyzeFoodPhotoWithGemini(base64Data, mimeType) {
     const apiKey = (settings.geminiKey || '').trim();
     if (!apiKey) throw new Error('NO_KEY');
@@ -3306,8 +3458,9 @@
           ${draft.items.map((it, i) => `
             <div class="diet-item-card" data-item-idx="${i}">
               <div style="display:flex;gap:6px;align-items:center;">
-                <input type="text" class="input" style="padding:7px 9px;font-size:13.5px;flex:1.2;" data-f="name" data-i="${i}" placeholder="음식명" value="${esc(it.name)}">
-                <input type="text" class="input" style="padding:7px 9px;font-size:12.5px;flex:0.8;" data-f="amount" data-i="${i}" placeholder="양 (예: 150g)" value="${esc(it.amount)}">
+                <input type="text" class="input" style="padding:7px 9px;font-size:13.5px;flex:1.2;min-width:0;" data-f="name" data-i="${i}" placeholder="음식명" value="${esc(it.name)}">
+                <button type="button" class="dr-search-btn" data-search-item="${i}" aria-label="영양정보 검색" title="공식 영양정보 검색">${glyph('search', 'glyph-sm')}</button>
+                <input type="text" class="input" style="padding:7px 9px;font-size:12.5px;flex:0.8;min-width:0;" data-f="amount" data-i="${i}" placeholder="양 (예: 150g)" value="${esc(it.amount)}">
                 ${draft.items.length > 1 ? `<button class="icon-btn fill" style="width:30px;height:30px;flex-shrink:0;" data-del-item="${i}" aria-label="항목 삭제">×</button>` : ''}
               </div>
               <div class="diet-item-grid">
@@ -3510,6 +3663,115 @@
               refreshTotal();
             }
           };
+        });
+        // ---- Food nutrition search (magnifier button + Enter in 음식명) ----
+        let foodSearchSeq = 0;
+        const removeSearchPanel = () => {
+          const old = body.querySelector('#dr-search-panel');
+          if (old) old.remove();
+        };
+        const setSearchLoading = (idx, on) => {
+          const card = body.querySelector(`.diet-item-card[data-item-idx="${idx}"]`);
+          const btn = card && card.querySelector('.dr-search-btn');
+          if (btn) { btn.disabled = on; btn.classList.toggle('loading', on); }
+        };
+        const showSearchPanel = (idx, html) => {
+          removeSearchPanel();
+          const card = body.querySelector(`.diet-item-card[data-item-idx="${idx}"]`);
+          if (!card) return;
+          const panel = document.createElement('div');
+          panel.id = 'dr-search-panel';
+          panel.className = 'dr-search-panel';
+          panel.innerHTML = html;
+          const topRow = card.firstElementChild;
+          if (topRow && topRow.nextSibling) card.insertBefore(panel, topRow.nextSibling);
+          else card.appendChild(panel);
+          const closeBtn = panel.querySelector('#dr-search-close');
+          if (closeBtn) closeBtn.onclick = removeSearchPanel;
+        };
+        const fillItemFromCandidate = (idx, c) => {
+          const it = draft.items[idx];
+          if (!it || !c) return;
+          it.name = c.name || it.name;
+          it.amount = c.serving || it.amount || '1인분';
+          it.kcal = Math.max(0, Math.round(Number(c.kcal) || 0));
+          it.carbs = Math.max(0, Math.round((Number(c.carbs) || 0) * 10) / 10);
+          it.protein = Math.max(0, Math.round((Number(c.protein) || 0) * 10) / 10);
+          it.fat = Math.max(0, Math.round((Number(c.fat) || 0) * 10) / 10);
+          const card = body.querySelector(`.diet-item-card[data-item-idx="${idx}"]`);
+          if (card) {
+            const setVal = (f, v) => { const el = card.querySelector(`[data-f="${f}"]`); if (el) el.value = v; };
+            setVal('name', it.name);
+            setVal('amount', it.amount);
+            setVal('kcal', it.kcal);
+            setVal('carbs', it.carbs);
+            setVal('protein', it.protein);
+            setVal('fat', it.fat);
+          }
+          refreshTotal();
+          removeSearchPanel();
+          showToast(c.source ? `${it.name} 영양정보를 불러왔어요 · ${c.source}` : `${it.name} 영양정보를 불러왔어요`);
+        };
+        const runFoodSearch = async (idx) => {
+          const card = body.querySelector(`.diet-item-card[data-item-idx="${idx}"]`);
+          const nameInp = card && card.querySelector('[data-f="name"]');
+          const it = draft.items[idx];
+          const q = ((nameInp ? nameInp.value : (it && it.name)) || '').trim();
+          if (!q) {
+            showToast('검색할 음식명을 입력해 주세요');
+            if (nameInp) nameInp.focus();
+            return;
+          }
+          const seq = ++foodSearchSeq;
+          setSearchLoading(idx, true);
+          showSearchPanel(idx, `<div class="dr-search-loading"><span class="dr-search-spinner"></span><span>"${esc(q)}" 영양정보를 찾고 있어요…</span></div>`);
+          const out = await searchFoodNutrition(q);
+          if (seq !== foodSearchSeq) return;
+          setSearchLoading(idx, false);
+          if (out.results.length === 1) {
+            fillItemFromCandidate(idx, out.results[0]);
+            return;
+          }
+          if (out.results.length > 1) {
+            showSearchPanel(idx, `
+              <div class="dr-search-head">영양정보 후보 ${out.results.length}개 · 탭해서 적용</div>
+              <div class="dr-search-results">
+                ${out.results.map((c, ci) => `
+                  <button type="button" class="dr-search-result" data-dr-pick="${ci}">
+                    <div class="dr-sr-top"><span class="dr-sr-name">${esc(c.name)}</span><span class="dr-sr-kcal">${fmtVol(c.kcal)} kcal</span></div>
+                    <div class="dr-sr-meta">${esc(c.serving || '1인분')} · 탄 ${fmtNum(c.carbs)} · 단 ${fmtNum(c.protein)} · 지 ${fmtNum(c.fat)}</div>
+                    ${c.source ? `<div class="dr-sr-src">${esc(c.source)}</div>` : ''}
+                  </button>
+                `).join('')}
+              </div>
+              <button type="button" class="dr-search-close" id="dr-search-close">닫기</button>
+            `);
+            const panel = body.querySelector('#dr-search-panel');
+            if (panel) {
+              panel.querySelectorAll('[data-dr-pick]').forEach(b => {
+                b.onclick = () => fillItemFromCandidate(idx, out.results[Number(b.dataset.drPick)]);
+              });
+            }
+            return;
+          }
+          const note = out.note || '영양정보를 찾지 못했어요';
+          showSearchPanel(idx, `
+            <div class="dr-search-note">${esc(note)}</div>
+            <button type="button" class="dr-search-close" id="dr-search-close">닫기</button>
+          `);
+          if (out.noKey) showToast('프랜차이즈 공식 메뉴 검색은 설정에서 무료 Gemini API 키를 넣어 주세요');
+        };
+        body.querySelectorAll('[data-search-item]').forEach(btn => {
+          btn.onclick = () => runFoodSearch(Number(btn.dataset.searchItem));
+        });
+        body.querySelectorAll('[data-f="name"]').forEach(inp => {
+          inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              const q = (inp.value || '').trim();
+              if (q) runFoodSearch(Number(inp.dataset.i));
+            }
+          });
         });
         body.querySelectorAll('[data-del-item]').forEach(b => {
           b.onclick = () => { draft.items.splice(Number(b.dataset.delItem), 1); draw(); };

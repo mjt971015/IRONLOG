@@ -1039,7 +1039,7 @@ input:focus, select:focus, textarea:focus {
   position: fixed;
   left: 50%;
   top: calc(16px + env(safe-area-inset-top));
-  transform: translateX(-50%);
+  transform: translate(-50%, -10px);
   z-index: 120;
   background: #14181F;
   color: #FFFFFF;
@@ -1049,6 +1049,17 @@ input:focus, select:focus, textarea:focus {
   font-weight: 700;
   box-shadow: var(--sheet-shadow);
   white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity .45s ease, transform .45s ease, visibility 0s linear .45s;
+  will-change: opacity, transform;
+}
+.toast.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition: opacity .45s ease, transform .45s ease, visibility 0s linear 0s;
 }
 
 /* Exercise Movement Diagrams */
@@ -1429,6 +1440,82 @@ input:focus, select:focus, textarea:focus {
   outline-offset: 2px;
 }
 @keyframes diet-spin { to { transform: rotate(360deg); } }
+.dr-search-btn {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--fill);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  transition: transform .08s ease, background .12s ease, opacity .15s ease;
+}
+.dr-search-btn:active { transform: scale(.94); }
+.dr-search-btn:disabled { opacity: .55; }
+.dr-search-btn.loading .glyph { display: none; }
+.dr-search-btn.loading::after {
+  content: '';
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid rgb(128 128 128 / .3);
+  border-top-color: #EA580C;
+  animation: diet-spin .7s linear infinite;
+}
+.dr-search-panel {
+  margin-top: 6px;
+  background: var(--fill);
+  border: 1px solid var(--line, rgb(128 128 128 / .2));
+  border-radius: 10px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dr-search-head { font-size: 11px; font-weight: 700; color: var(--quiet); padding: 0 2px; }
+.dr-search-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--quiet);
+  padding: 2px;
+}
+.dr-search-spinner {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid rgb(128 128 128 / .28);
+  border-top-color: #EA580C;
+  animation: diet-spin .7s linear infinite;
+}
+.dr-search-note { font-size: 12.5px; line-height: 1.45; color: var(--quiet); padding: 2px; font-weight: 600; }
+.dr-search-results { display: flex; flex-direction: column; gap: 6px; }
+.dr-search-result {
+  width: 100%;
+  text-align: left;
+  background: var(--card);
+  border: 1px solid var(--line, rgb(128 128 128 / .2));
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: transform .08s ease, border-color .12s ease;
+}
+.dr-search-result:active { transform: scale(.98); }
+.dr-search-result.best { border-color: #EA580C; }
+.dr-sr-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.dr-sr-name { font-size: 13.5px; font-weight: 750; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-sr-kcal { font-size: 12.5px; font-weight: 800; color: #EA580C; flex-shrink: 0; }
+.dr-sr-meta { font-size: 12px; color: var(--quiet); font-weight: 600; }
+.dr-sr-src { font-size: 11px; color: var(--faint); font-weight: 600; }
+.dr-search-close { align-self: flex-end; font-size: 12px; font-weight: 700; color: var(--quiet); padding: 4px 6px; }
 .pr-badge {
   display: inline-flex;
   align-items: center;
@@ -1639,7 +1726,7 @@ input:focus, select:focus, textarea:focus {
 <div id="logger-root" class="logger-overlay hidden"></div>
 <div id="rest-bar" class="rest-bar hidden"></div>
 <div id="sheet-root"></div>
-<div id="toast" class="toast hidden"></div>
+<div id="toast" class="toast" aria-live="polite"></div>
 <input type="file" id="csv-file-input" accept=".csv,text/csv" class="hidden">
 <input type="file" id="json-backup-input" accept="application/json,.json" class="hidden">
 <input type="file" id="diet-cam-input" accept="image/*" capture="environment" class="hidden">

@@ -1,6 +1,6 @@
 {
-  "versionCode": 13,
-  "versionName": "1.1.11",
+  "versionCode": 14,
+  "versionName": "1.1.12",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "휴식 타이머 사용자 직접 입력(초) 추가"
+  "notes": "휴식 타이머 직접 입력(초), 음식 영양정보 검색(돋보기·Gemini/Open Food Facts), 상태바 2판 바벨 아이콘, 토스트 페이드 인·아웃"
 }
