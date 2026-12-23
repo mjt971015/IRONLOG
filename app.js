@@ -3308,7 +3308,7 @@
       pts.push({ cx, cy, val: d.weight });
     });
     const linePath = pts.length > 1 ? `<polyline points="${pts.map(p => `${p.cx.toFixed(1)},${p.cy.toFixed(1)}`).join(' ')}" fill="none" stroke="#FB923C" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>` : '';
-    const showDotVals = pts.length <= 14;
+    const showDotVals = pts.length <= 8;
     const dotR = pts.length > 40 ? 2.2 : (pts.length > 18 ? 3 : 4);
     const dots = pts.map((p, idx) => {
       const showVal = showDotVals || idx === 0 || idx === pts.length - 1;
