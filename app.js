@@ -4307,7 +4307,7 @@
   // ---- Main Render ----
   // ---- 아이언쌤 (AI Coach: 운동·식단 전담 트레이너) ----
   const KEY_COACH_CHAT = 'wt_coach_chat';
-  const COACH_AVATAR = 'iron_teacher.png';
+  const COACH_AVATAR = window.IRONLOG_TEACHER_AVATAR || 'iron_teacher.png';
   const COACH_REFUSAL = '개발자의 정책으로 인해 운동·식단 외의 질문에는 답변할 수 없습니다.';
   const COACH_CHIPS = [
     '오늘 단백질 얼마나 남았어?',
