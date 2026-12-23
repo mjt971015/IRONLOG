@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 15;
-  const APP_VERSION_NAME = '1.1.13';
+  const APP_VERSION_CODE = 16;
+  const APP_VERSION_NAME = '1.1.14';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -121,6 +121,43 @@
     osc.start(start);
     osc.stop(start + dur + 0.02);
   }
+  // Shared short white-noise buffer (made once, reused — zero allocation per hit) + band-passed noise hit
+  let noiseBuffer = null;
+  let noiseBufferRate = 0;
+  function getNoiseBuffer(ctx) {
+    const rate = (ctx && ctx.sampleRate) || 44100;
+    if (noiseBuffer && noiseBufferRate === rate) return noiseBuffer;
+    const len = Math.max(1, Math.floor(rate * 0.5));
+    let buf = null;
+    if (typeof ctx.createBuffer === 'function') buf = ctx.createBuffer(1, len, rate);
+    if (buf) {
+      try {
+        const data = typeof buf.getChannelData === 'function' ? buf.getChannelData(0) : null;
+        if (data) for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      } catch {}
+      noiseBuffer = buf;
+      noiseBufferRate = rate;
+    }
+    return buf;
+  }
+  function playNoiseHit(ctx, start, freq, q, peak, decay) {
+    const src = ctx.createBufferSource();
+    const bp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    const buf = getNoiseBuffer(ctx);
+    if (buf) src.buffer = buf;
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(freq, start);
+    if (bp.Q && typeof bp.Q.setValueAtTime === 'function') bp.Q.setValueAtTime(q, start);
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.exponentialRampToValueAtTime(peak, start + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + decay);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(ctx.destination);
+    src.start(start);
+    src.stop(start + decay + 0.02);
+  }
   function playSound(kind) {
     if (!settings.soundOn) return;
     const ctx = getAudioCtx();
@@ -142,39 +179,18 @@
           playTone(ctx, 880, t + off + 0.105, 0.14, { type: 'triangle', gain: 0.07, attack: 0.004 });
         });
       } else {
-        // 세트 체크: 밝고 균형 잡힌 미드레지스터 마림바/우드팝 사운드 (~0.105초)
-        // 몸통: 사인(0.24) + 부드러운 트라이앵글(0.08), 420Hz(G#4) → 580Hz(D5)로 경쾌하게 상승
-        [['sine', 0.24], ['triangle', 0.08]].forEach(([type, peak]) => {
-          const osc = ctx.createOscillator();
-          const g = ctx.createGain();
-          osc.type = type;
-          osc.frequency.setValueAtTime(420, t);
-          osc.frequency.exponentialRampToValueAtTime(580, t + 0.085);
-          g.gain.setValueAtTime(0.0001, t);
-          g.gain.exponentialRampToValueAtTime(peak, t + 0.004);
-          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.105);
-          osc.connect(g);
-          g.connect(ctx.destination);
-          osc.start(t);
-          osc.stop(t + 0.12);
-        });
-        // 작고 부드러운 클릭 트랜지언트: 760Hz → 440Hz (~0.012초), 로우패스 1800Hz, 게인 0.05
-        const clk = ctx.createOscillator();
-        const clkG = ctx.createGain();
-        const lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(1800, t);
-        clk.type = 'triangle';
-        clk.frequency.setValueAtTime(760, t);
-        clk.frequency.exponentialRampToValueAtTime(440, t + 0.012);
-        clkG.gain.setValueAtTime(0.0001, t);
-        clkG.gain.exponentialRampToValueAtTime(0.05, t + 0.002);
-        clkG.gain.exponentialRampToValueAtTime(0.0001, t + 0.012);
-        clk.connect(lp);
-        lp.connect(clkG);
-        clkG.connect(ctx.destination);
-        clk.start(t);
-        clk.stop(t + 0.03);
+        // 세트 체크: 금속 '철컥' 2단 래치음 (~0.115초) — 외부 파일 없이 Web Audio 합성
+        // 1단(철) t=0.000s: 2400Hz 대역 노이즈 플릭 + 강철 오버톤
+        playNoiseHit(ctx, t, 2400, 2.2, 0.22, 0.032);
+        playTone(ctx, 1460, t, 0.032, { type: 'triangle', gain: 0.045, attack: 0.002 });
+        playTone(ctx, 2190, t, 0.032, { type: 'triangle', gain: 0.03, attack: 0.002 });
+        // 2단(컥) t=0.048s: 더 낮고 묵직한 락인 클랙
+        const t2 = t + 0.048;
+        playNoiseHit(ctx, t2, 1150, 2.6, 0.28, 0.042);
+        // 기계 몸통: triangle 235Hz → 110Hz (0.048s 스윕), gain 0.22, 0.06s 감쇠
+        playTone(ctx, 235, t2, 0.06, { type: 'triangle', gain: 0.22, attack: 0.002, toFreq: 110, sweep: 0.048 });
+        // 작은 금속 클링크: triangle 980Hz, gain 0.035, 0.032s 감쇠
+        playTone(ctx, 980, t2, 0.032, { type: 'triangle', gain: 0.035, attack: 0.002 });
       }
     } catch {}
   }
@@ -3582,7 +3598,7 @@
           ${draft.items.map((it, i) => `
             <div class="diet-item-card" data-item-idx="${i}">
               <div style="display:flex;gap:6px;align-items:center;">
-                <input type="text" class="input" style="padding:7px 9px;font-size:13.5px;flex:1.2;min-width:0;" data-f="name" data-i="${i}" placeholder="음식명" value="${esc(it.name)}">
+                <input type="text" class="input" style="padding:7px 9px;font-size:13.5px;flex:1.2;min-width:0;" data-f="name" data-i="${i}" placeholder="음식명 입력 후 🔍" value="${esc(it.name)}">
                 <button type="button" class="dr-search-btn" data-search-item="${i}" aria-label="영양정보 검색" title="공식 영양정보 검색">${glyph('search', 'glyph-sm')}</button>
                 <input type="text" class="input" style="padding:7px 9px;font-size:12.5px;flex:0.8;min-width:0;" data-f="amount" data-i="${i}" placeholder="양 (예: 150g)" value="${esc(it.amount)}">
                 ${draft.items.length > 1 ? `<button class="icon-btn fill" style="width:30px;height:30px;flex-shrink:0;" data-del-item="${i}" aria-label="항목 삭제">×</button>` : ''}

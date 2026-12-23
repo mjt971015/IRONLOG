@@ -1,6 +1,6 @@
 {
-  "versionCode": 15,
-  "versionName": "1.1.13",
+  "versionCode": 16,
+  "versionName": "1.1.14",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "음식 검색 오류 수정(오타 교정, 일반 Gemini 자동 폴백, 오류 원인 표시), 운동완료 체크음 밝게 조정"
+  "notes": "운동완료 효과음을 금속 '철컥' 2단 래치음으로 교체, 음식명 검색 힌트 추가"
 }
