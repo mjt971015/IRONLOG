@@ -1843,6 +1843,51 @@
   }
 
   // ---- Tab Renderers ----
+  const WORKOUT_QUOTES = [
+    ['땀은 지방이 흘리는 눈물이다.', '웨이트 격언'],
+    ['오늘 미룬 한 세트는 내일의 나를 약하게 만든다.', ''],
+    ['쇠는 절대 거짓말하지 않는다. 언제나 200파운드는 200파운드다.', '헨리 롤린스'],
+    ['고통은 잠깐이지만, 자부심은 오래 남는다.', ''],
+    ['동기는 시작하게 하고, 습관은 계속하게 한다.', '짐 륜'],
+    ['마지막 3~4번의 반복이 근육을 키운다.', '아놀드 슈워제네거'],
+    ['완벽하지 않아도 좋다. 오늘도 체육관에 온 것이 승리다.', ''],
+    ['강함은 체력이 아니라 꺾이지 않는 의지에서 나온다.', '마하트마 간디'],
+    ['기분 내킬 때만 하는 운동은 취미고, 하기 싫어도 하는 게 훈련이다.', ''],
+    ['세트가 끝났을 때가 아니라, 포기하고 싶을 때부터 진짜 시작이다.', '무하마드 알리'],
+    ['어제의 나보다 단 1kg, 단 1회만 더.', ''],
+    ['변명은 칼로리를 태우지 못한다.', ''],
+    ['천천히 가도 괜찮다. 멈추지만 않으면 된다.', '공자'],
+    ['자세가 무너지면 무게를 내려놓고, 마음이 무너지면 호흡을 고르자.', ''],
+    ['거울 속 가장 큰 경쟁자는 어제의 나다.', ''],
+    ['가벼운 무게는 없다. 다만 내가 더 강해졌을 뿐이다.', ''],
+    ['꾸준함은 재능을 이긴다.', ''],
+    ['몸은 거짓말하지 않는다. 들인 시간만큼 정직하게 바뀐다.', ''],
+    ['힘들다면 제대로 가고 있다는 신호다.', ''],
+    ['성장은 편안함의 바깥에서 시작된다.', ''],
+    ['오늘의 한 시간이 내일의 자신감을 만든다.', ''],
+    ['결과를 서두르지 말고, 오늘의 루틴을 믿어라.', ''],
+    ['한계라고 느낀 순간은 대부분 40%쯤 쓴 지점이다.', '데이비드 고긴스'],
+    ['강한 등은 하루아침에 만들어지지 않는다.', ''],
+    ['운동은 내 몸에 보내는 가장 정직한 존중이다.', ''],
+    ['계획이 완벽할 필요는 없다. 일단 1세트를 들어라.', ''],
+    ['피곤해서 못 가는 게 아니라, 안 가서 더 피곤한 것이다.', ''],
+    ['기록이 쌓이면 감이 아니라 실력이 된다.', ''],
+    ['쉬는 날도 훈련의 일부다. 잘 먹고 잘 자는 것도 실력이다.', ''],
+    ['단련된 몸은 가장 든든한 갑옷이다.', ''],
+    ['할 수 있다고 믿든, 없다고 믿든 결국 그 믿음대로 된다.', '헨리 포드'],
+    ['지금 이 순간 드는 1회가 다음 달의 기준이 된다.', ''],
+    ['복잡하게 생각하지 마라. 바벨을 잡고 들어라.', ''],
+    ['조용히 쌓아 올린 습관이 가장 큰 소리를 낸다.', ''],
+    ['성공은 거창한 하루가 아니라 평범한 반복의 합이다.', ''],
+    ['끝까지 해낸 날보다 시작조차 안 한 날을 더 후회한다.', ''],
+  ];
+  function getDailyWorkoutQuote() {
+    const d = new Date();
+    const dayIdx = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+    const q = WORKOUT_QUOTES[((dayIdx % WORKOUT_QUOTES.length) + WORKOUT_QUOTES.length) % WORKOUT_QUOTES.length];
+    return { text: q[0], author: q[1] || '' };
+  }
+
   function renderStartTab() {
     const wk = getWeekStats();
     const totalEx = allExercises().length;
@@ -1872,12 +1917,9 @@
       </div>
 
       <div class="hero-card">
-        <div class="hero-brand">
-          <img class="hero-logo" src="${BRAND_ICON}" alt="">
-          <div class="hero-brand-text">
-            <div class="hero-brand-name">IRONLOG</div>
-            <div class="hero-brand-sub">아이언로그 · 264종 해부학 일러스트 완비</div>
-          </div>
+        <div class="hero-quote">
+          <div class="hero-quote-text">"${esc(getDailyWorkoutQuote().text)}"</div>
+          ${getDailyWorkoutQuote().author ? `<div class="hero-quote-author">— ${esc(getDailyWorkoutQuote().author)}</div>` : ''}
         </div>
         <div class="hero-top">
           <div>
