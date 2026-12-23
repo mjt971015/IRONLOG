@@ -1,6 +1,6 @@
 {
-  "versionCode": 19,
-  "versionName": "1.1.17",
+  "versionCode": 20,
+  "versionName": "1.1.18",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "앱 런처 아이콘 여백 조정 (바벨 양 끝 잘림 수정), 앱 이름 IronLog 변경"
+  "notes": "앱 이름 IRONLOG 대문자 표기 복원"
 }

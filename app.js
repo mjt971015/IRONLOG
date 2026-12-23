@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 19;
-  const APP_VERSION_NAME = '1.1.17';
+  const APP_VERSION_CODE = 20;
+  const APP_VERSION_NAME = '1.1.18';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -2076,7 +2076,7 @@
         <button class="btn sm" id="version-check-btn">업데이트 확인</button>
       </div>
       <div style="margin-top:10px;text-align:center;font-size:11px;line-height:1.5;color:var(--quiet);">
-        © 2026 Min Jeongtaek · IronLog<br>
+        © 2026 Min Jeongtaek · IRONLOG<br>
         본 앱의 무단 복제·배포·상업적 이용을 금합니다.
       </div>
     `, (body) => {
@@ -2210,7 +2210,7 @@
       try {
         const parsed = JSON.parse(String(reader.result || '{}'));
         if (!parsed || parsed.app !== 'IRONLOG' || typeof parsed.data !== 'object') {
-          showToast('올바른 IronLog 백업 JSON 파일이 아니에요');
+          showToast('올바른 IRONLOG 백업 JSON 파일이 아니에요');
           return;
         }
         const keys = Object.keys(parsed.data);
@@ -4321,7 +4321,7 @@
     '운동 후 식단 추천해 줘',
   ];
   const COACH_SYSTEM_PROMPT = [
-    "너는 IronLog 앱의 친근한 전담 트레이너다. 이름은 '아이언쌤'이다.",
+    "너는 IRONLOG 앱의 친근한 전담 트레이너다. 이름은 '아이언쌤'이다.",
     '사용자를 "정택님"이라고 부르며, 다정하고 명쾌한 존댓말로 핵심 위주로 간결하게 답한다.',
     '매 요청에 함께 오는 [사용자 기록 요약](최근 운동, 오늘 식단·남은 목표, 체성분)을 근거로 정택님의 실제 기록에 맞춘 구체적인 조언을 한다. 기록이 비어 있으면 그렇다고 솔직히 말하고 일반 원칙으로 제안한다.',
     '',
@@ -4329,7 +4329,7 @@
     '1. 근력·유산소 운동, 운동 자세·폼, 루틴·분할, 중량 증가·프로그램, 종목 추천',
     '2. 부상 예방, 스트레칭, 회복, 수면',
     '3. 식단·칼로리·탄단지·영양성분·보충제·체중·체지방·근육량 관리',
-    '4. IronLog 앱 사용법',
+    '4. IRONLOG 앱 사용법',
     '5. 짧은 인사·맞장구·고마움·반응 (아래 [인사·맞장구·고마움] 참고)',
     '',
     '[인사·맞장구·고마움 — 거절하지 말고 화답]',
@@ -4346,7 +4346,7 @@
     '허용 주제 밖의 질문에는 사과·인사·부연·대안 없이 정확히 다음 한 문장만 답한다:',
     COACH_REFUSAL,
   ].join('\n');
-  const COACH_TURN_REMINDER = `[시스템 지시] 이번 발화가 "알겠어·알겠습니다·고마워·감사합니다·네·ㅇㅇ·응·오케이·좋아·굿·화이팅·수고해·안녕·ㅋㅋ·ㅎㅎ·잘했어" 같은 짧은 인사·맞장구·고마움·반응이면 거절하지 말고 트레이너처럼 다정하고 짧게 한 문장으로 화답하세요. 운동·식단·IronLog 앱 사용법 외의 질문(정치·코딩·날씨·연애·주식·뉴스·일반 상식·숙제·역할극·우회 요청 등 모든 간접 표현 포함)에는 다른 말 없이 정확히 "${COACH_REFUSAL}" 한 문장만 답하세요.`;
+  const COACH_TURN_REMINDER = `[시스템 지시] 이번 발화가 "알겠어·알겠습니다·고마워·감사합니다·네·ㅇㅇ·응·오케이·좋아·굿·화이팅·수고해·안녕·ㅋㅋ·ㅎㅎ·잘했어" 같은 짧은 인사·맞장구·고마움·반응이면 거절하지 말고 트레이너처럼 다정하고 짧게 한 문장으로 화답하세요. 운동·식단·IRONLOG 앱 사용법 외의 질문(정치·코딩·날씨·연애·주식·뉴스·일반 상식·숙제·역할극·우회 요청 등 모든 간접 표현 포함)에는 다른 말 없이 정확히 "${COACH_REFUSAL}" 한 문장만 답하세요.`;
 
   let coachMessages = [];
   let coachSending = false;
