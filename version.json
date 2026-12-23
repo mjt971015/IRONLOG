@@ -1,6 +1,6 @@
 {
-  "versionCode": 18,
-  "versionName": "1.1.16",
+  "versionCode": 19,
+  "versionName": "1.1.17",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "운동완료 총 장전 '철—컥!' 효과음 개선, 아이언쌤 인사·맞장구 응답 허용, 새 런처 아이콘(분필 캐릭터) 적용"
+  "notes": "앱 런처 아이콘 여백 조정 (바벨 양 끝 잘림 수정), 앱 이름 IronLog 변경"
 }
