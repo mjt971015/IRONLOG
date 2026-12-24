@@ -1,6 +1,6 @@
 {
-  "versionCode": 42,
-  "versionName": "1.1.40",
+  "versionCode": 43,
+  "versionName": "1.1.41",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "식단 기본 정렬·길게 눌러 순서 변경 + 종목별 추정 1RM 추세 그래프 가독성 개선"
+  "notes": "연속 주간 기준 주 3회 이상·104주 상한 해제 + 설명 문구 추가"
 }

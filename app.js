@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 42;
-  const APP_VERSION_NAME = '1.1.40';
+  const APP_VERSION_CODE = 43;
+  const APP_VERSION_NAME = '1.1.41';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -725,22 +725,25 @@
   }
   function getStreakWeeks() {
     if (!logs.length) return 0;
-    const weekSet = new Set();
+    // v43: 월~일 기준 주별 운동 횟수 집계 → 주 3회 이상이면 연속 주로 인정, 104주 상한 해제
+    const weekCounts = new Map();
     logs.forEach(l => {
       const d = new Date(l.endedAt || l.startedAt);
       const day = d.getDay();
       const diff = day === 0 ? 6 : day - 1;
       const mon = new Date(d.getFullYear(), d.getMonth(), d.getDate() - diff);
-      weekSet.add(`${mon.getFullYear()}-${mon.getMonth()}-${mon.getDate()}`);
+      const key = `${mon.getFullYear()}-${mon.getMonth()}-${mon.getDate()}`;
+      weekCounts.set(key, (weekCounts.get(key) || 0) + 1);
     });
     let streak = 0;
     const now = new Date();
     const day = now.getDay();
     const diff = day === 0 ? 6 : day - 1;
     let cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diff);
-    for (let i = 0; i < 104; i++) {
+    // 사실상 무제한 (약 96년) — 가장 오래된 기록까지 거슬러 올라감
+    for (let i = 0; i < 5000; i++) {
       const key = `${cursor.getFullYear()}-${cursor.getMonth()}-${cursor.getDate()}`;
-      if (weekSet.has(key)) {
+      if ((weekCounts.get(key) || 0) >= 3) {
         streak++;
       } else if (i > 0) {
         break;
@@ -3419,6 +3422,7 @@
           <div class="hero-stat">
             <div class="hero-stat-label">연속 주간</div>
             <div class="hero-stat-val">${streak}주</div>
+            <div class="hero-stat-sub">주 3회+</div>
           </div>
         </div>
         <button class="hero-cta" id="start-empty-btn">${glyph('plus', 'glyph-sm')} ${activeWorkout ? '진행 중인 운동 이어하기' : `${getTimeOfDayWorkoutName()} 시작`}</button>
@@ -3624,7 +3628,7 @@
       <div class="stat-grid">
         <div class="stat-box"><div class="stat-label">총 운동</div><div class="stat-val">${logs.length}<span style="font-size:13px;font-weight:600;color:var(--quiet);">회</span></div></div>
         <div class="stat-box"><div class="stat-label">이번 주</div><div class="stat-val">${wk.weekCount}<span style="font-size:13px;font-weight:600;color:var(--quiet);">회</span></div></div>
-        <div class="stat-box"><div class="stat-label">연속 주간</div><div class="stat-val">${streak}<span style="font-size:13px;font-weight:600;color:var(--quiet);">주</span></div></div>
+        <div class="stat-box"><div class="stat-label">연속 주간</div><div class="stat-val">${streak}<span style="font-size:13px;font-weight:600;color:var(--quiet);">주</span></div><div class="stat-sub stat-streak-sub">월~일 · 주 3회 이상 연속</div></div>
         <div class="stat-box"><div class="stat-label">누적 볼륨</div><div class="stat-val" style="font-size:19px;">${fmtVol(totalVol)}<span style="font-size:12px;font-weight:600;color:var(--quiet);">${settings.unit}</span></div></div>
       </div>
 
