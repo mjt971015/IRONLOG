@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 26;
-  const APP_VERSION_NAME = '1.1.24';
+  const APP_VERSION_CODE = 27;
+  const APP_VERSION_NAME = '1.1.25';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -4158,7 +4158,9 @@
     return { results: [], note: `바코드(${clean}) 정보를 찾지 못했어요. 제품명으로 직접 검색해 주세요` };
   }
 
-  function openBarcodeScanSheet(itemIdx, draft) {
+  function openBarcodeScanSheetUI(itemIdx, draft, opts) {
+    const options = opts || {};
+    const nativeMode = !!options.native;
     let stream = null;
     let scanTimer = null;
     let closed = false;
@@ -4217,6 +4219,7 @@
       const resultsEl = body.querySelector('#bc-results');
       const rescanBtn = body.querySelector('#bc-rescan-btn');
       const DEFAULT_NOTE = '바코드 줄에 카메라를 맞추면 자동으로 인식해요. 카메라를 쓸 수 없을 때는 번호를 직접 입력해 주세요.';
+      if (nativeMode && wrapEl) wrapEl.style.display = 'none';
       const showRescan = () => { if (rescanBtn) rescanBtn.style.display = ''; };
       const hideRescan = () => { if (rescanBtn) rescanBtn.style.display = 'none'; };
       const closeBtn = document.getElementById('sheet-close-btn');
@@ -4252,6 +4255,7 @@
         if (code.length < 6 || code.length > 14) {
           noteEl.className = 'bc-note err';
           noteEl.textContent = '바코드 번호를 정확히 입력해 주세요 (숫자 8~14자리)';
+          if (nativeMode) showRescan();
           return;
         }
         manualInput.value = code;
@@ -4290,6 +4294,7 @@
 
       lookupBtn.onclick = () => runLookup();
       if (rescanBtn) rescanBtn.onclick = () => {
+        if (nativeMode) { launchNativeBarcodeScan(itemIdx, draft); return; }
         hideRescan();
         noteEl.className = 'bc-note';
         noteEl.textContent = DEFAULT_NOTE;
@@ -4392,8 +4397,75 @@
           statusEl.textContent = '카메라를 열 수 없어요. 권한을 허용했는지 확인하거나 아래에 번호를 직접 입력해 주세요.';
         }
       };
-      startCamera();
+      if (nativeMode) {
+        if (options.code) manualInput.value = options.code;
+        if (options.initialError) {
+          noteEl.className = 'bc-note err';
+          noteEl.textContent = options.initialError;
+          showRescan();
+        }
+        if (options.autoLookup && options.code) runLookup(options.code);
+      } else {
+        startCamera();
+      }
     });
+  }
+
+  // ---- v27: Android Native Google ML Kit barcode scanner (play-services-code-scanner) ----
+  function hasNativeBarcodeScanner() {
+    return !!(window.IronlogNative && typeof window.IronlogNative.startNativeBarcodeScan === 'function');
+  }
+
+  let nativeBarcodeCtx = null;
+
+  function sanitizeBarcodeDigits(raw) {
+    // 문자열 그대로 숫자만 남긴다 — Number()를 쓰지 않아 EAN-13/UPC-A/EAN-8의 앞자리 0을 보존
+    return String(raw == null ? '' : raw).replace(/\D/g, '');
+  }
+
+  function installNativeBarcodeCallbacks() {
+    window.__onNativeBarcodeScanned = (raw) => {
+      const ctx = nativeBarcodeCtx;
+      if (!ctx) return;
+      const code = sanitizeBarcodeDigits(raw);
+      if (code.length < 6 || code.length > 14) {
+        openBarcodeScanSheetUI(ctx.itemIdx, ctx.draft, {
+          native: true,
+          code: code || String(raw == null ? '' : raw),
+          initialError: '바코드 번호를 정확히 읽지 못했어요. 다시 스캔하거나 번호를 직접 입력해 주세요 (숫자 8~14자리)',
+        });
+        return;
+      }
+      openBarcodeScanSheetUI(ctx.itemIdx, ctx.draft, { native: true, code, autoLookup: true });
+    };
+    window.__onNativeBarcodeCanceled = () => {
+      // 사용자가 네이티브 스캐너를 닫음 — 열려 있는 시트는 그대로 둔다
+    };
+    window.__onNativeBarcodeFailed = () => {
+      const ctx = nativeBarcodeCtx;
+      if (!ctx) return;
+      showToast('네이티브 스캐너를 열 수 없어요. 카메라 바코드 스캔으로 전환할게요');
+      openBarcodeScanSheetUI(ctx.itemIdx, ctx.draft, { native: false });
+    };
+  }
+
+  function launchNativeBarcodeScan(itemIdx, draft) {
+    nativeBarcodeCtx = { itemIdx, draft };
+    installNativeBarcodeCallbacks();
+    try {
+      window.IronlogNative.startNativeBarcodeScan();
+    } catch (err) {
+      showToast('네이티브 스캐너를 열 수 없어요. 카메라 바코드 스캔으로 전환할게요');
+      openBarcodeScanSheetUI(itemIdx, draft, { native: false });
+    }
+  }
+
+  function openBarcodeScanSheet(itemIdx, draft) {
+    if (hasNativeBarcodeScanner()) {
+      launchNativeBarcodeScan(itemIdx, draft);
+      return;
+    }
+    openBarcodeScanSheetUI(itemIdx, draft, { native: false });
   }
 
   async function analyzeFoodPhotoWithGemini(base64Data, mimeType) {

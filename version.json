@@ -1,6 +1,6 @@
 {
-  "versionCode": 26,
-  "versionName": "1.1.24",
+  "versionCode": 27,
+  "versionName": "1.1.25",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "바코드 미검색 시 다시 스캔하기 버튼 추가, WebView 기본 재생 아이콘 제거"
+  "notes": "Android 네이티브 Google ML Kit 바코드 스캐너 탑재(자동 초점·손전등·고속 인식)"
 }
