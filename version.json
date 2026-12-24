@@ -1,6 +1,6 @@
 {
-  "versionCode": 39,
-  "versionName": "1.1.37",
+  "versionCode": 40,
+  "versionName": "1.1.38",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "음식 검색 시 주황색 기본정보 카드 최상단 고정 + 영양성분 없는 제품 완전 제외"
+  "notes": "기본정보 라벨 주황 배경 제거·주황 글씨 스타일 개선"
 }
