@@ -1242,6 +1242,22 @@ input:focus, select:focus, textarea:focus {
 .macro-mini-fill.p { background: #FB923C; }
 .macro-mini-fill.f { background: #FBBF24; }
 
+/* v25: Diet hero calorie card — Dark Forest Green theme (식단 탭 전용) */
+.hero-card.diet-hero-card {
+  background: linear-gradient(135deg, #0E2A23 0%, #154034 55%, #1C5644 100%);
+}
+.diet-hero-card .diet-kcal-track { background: rgba(255, 255, 255, 0.14); }
+.diet-hero-card .diet-kcal-fill { background: linear-gradient(90deg, #34D399, #6EE7B7); }
+.diet-hero-card .macro-box {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.diet-hero-card .macro-mini-track { background: rgba(255, 255, 255, 0.14); }
+.diet-hero-card .diet-hero-goal-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 .diet-action-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1849,6 +1865,99 @@ input:focus, select:focus, textarea:focus {
 .stat-ex-empty { font-size: 12.5px; color: var(--quiet); padding: 6px 4px 10px; }
 #stat-ex-chips { padding-bottom: 4px; }
 
+/* ---- v25: Barcode food lookup ---- */
+@media (max-width: 380px) {
+  .diet-item-card > div:first-child { gap: 5px; }
+  .dr-search-btn { width: 31px; height: 31px; }
+}
+.bc-video-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 250px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0B0D10;
+  margin-bottom: 12px;
+}
+.bc-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #0B0D10;
+}
+.bc-frame {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.bc-frame::before {
+  content: '';
+  width: 82%;
+  height: 46%;
+  border: 2px solid rgb(255 255 255 / .92);
+  border-radius: 12px;
+  box-shadow: 0 0 0 999px rgb(0 0 0 / .42);
+}
+.bc-guide {
+  position: absolute;
+  left: 11%;
+  right: 11%;
+  top: 50%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #6EE7B7, transparent);
+  animation: bc-scan 1.7s ease-in-out infinite alternate;
+}
+@keyframes bc-scan {
+  from { transform: translateY(-26px); }
+  to { transform: translateY(26px); }
+}
+.bc-status {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 8px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: rgb(255 255 255 / .92);
+  text-shadow: 0 1px 4px rgb(0 0 0 / .7);
+  pointer-events: none;
+}
+.bc-video-wrap.off {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: auto;
+  min-height: 96px;
+  padding: 14px 16px;
+  background: var(--fill);
+  border: 1px dashed var(--line);
+}
+.bc-video-wrap.off .bc-video,
+.bc-video-wrap.off .bc-frame { display: none; }
+.bc-video-wrap.off .bc-status {
+  position: static;
+  color: var(--quiet);
+  text-shadow: none;
+  line-height: 1.5;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.bc-manual { display: flex; flex-direction: column; gap: 6px; }
+.bc-manual-label { font-size: 12.5px; font-weight: 700; color: var(--quiet); }
+.bc-manual-row { display: flex; gap: 6px; }
+.bc-manual-input { flex: 1; min-width: 0; padding: 0 12px; font-size: 14px; font-weight: 650; }
+.bc-lookup-btn { flex-shrink: 0; padding: 0 16px; min-height: 46px; }
+.bc-note { font-size: 12.5px; line-height: 1.5; color: var(--quiet); font-weight: 600; }
+.bc-note.err { color: var(--red); }
+.bc-results { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+
 /* ---- v23: Diet calendar ---- */
 .diet-date-center { display: flex; align-items: center; gap: 6px; flex: 1; justify-content: center; min-width: 0; }
 .diet-cal-btn { width: 34px; height: 34px; }
@@ -1859,7 +1968,46 @@ input:focus, select:focus, textarea:focus {
   gap: 8px;
   margin-bottom: 12px;
 }
-.cal-month-label { font-size: 17px; font-weight: 800; letter-spacing: -0.01em; }
+.cal-ym-selects { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.cal-sel-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.cal-sel {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  outline: none;
+  height: 34px;
+  padding: 0 20px 0 8px;
+  border-radius: 10px;
+  background-color: var(--fill);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  cursor: pointer;
+  max-width: 100%;
+}
+.cal-sel option { background: var(--card); color: var(--text); }
+.cal-sel:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.cal-sel-wrap::after {
+  content: '';
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid var(--quiet);
+  border-bottom: 2px solid var(--quiet);
+  transform: translateY(-68%) rotate(45deg);
+  pointer-events: none;
+}
+@media (max-width: 380px) {
+  .cal-ym-selects { gap: 3px; }
+  .cal-sel { font-size: 15px; padding: 0 18px 0 7px; }
+  .cal-nav-group { gap: 4px; }
+  .cal-today-btn { padding: 0 9px; }
+}
 .cal-nav-group { display: flex; align-items: center; gap: 6px; }
 .cal-nav-btn {
   width: 34px;
@@ -2044,6 +2192,7 @@ input:focus, select:focus, textarea:focus {
     <symbol id="glyph-pencil" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
     <symbol id="glyph-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></symbol>
     <symbol id="glyph-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="glyph-barcode" viewBox="0 0 24 24"><path d="M4 5v14"/><path d="M7.5 5v14"/><path d="M10.5 5v14"/><path d="M14 5v14"/><path d="M16.5 5v14"/><path d="M20 5v14"/></symbol>
     <symbol id="glyph-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
     <symbol id="glyph-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
     <symbol id="glyph-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>

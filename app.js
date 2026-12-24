@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 24;
-  const APP_VERSION_NAME = '1.1.22';
+  const APP_VERSION_CODE = 25;
+  const APP_VERSION_NAME = '1.1.23';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -2201,7 +2201,9 @@
       <div class="field" style="margin-bottom:0;">
         <label for="set-gemini-model">분석 모델 (무료 티어 지원)</label>
         <select class="select" id="set-gemini-model">
+          <option value="gemini-3.1-flash-lite" ${settings.geminiModel === 'gemini-3.1-flash-lite' ? 'selected' : ''}>Gemini 3.1 Flash-Lite (안정·빠름)</option>
           <option value="gemini-3.5-flash-lite" ${(settings.geminiModel || 'gemini-3.5-flash-lite') === 'gemini-3.5-flash-lite' ? 'selected' : ''}>Gemini 3.5 Flash-Lite (기본 · 빠름)</option>
+          <option value="gemini-3.6-flash" ${settings.geminiModel === 'gemini-3.6-flash' ? 'selected' : ''}>Gemini 3.6 Flash</option>
           <option value="gemini-3.8-flash" ${settings.geminiModel === 'gemini-3.8-flash' ? 'selected' : ''}>Gemini 3.8 Flash (정밀 분석)</option>
           <option value="gemini-2.5-flash-lite" ${settings.geminiModel === 'gemini-2.5-flash-lite' ? 'selected' : ''}>Gemini 2.5 Flash-Lite (초경량)</option>
         </select>
@@ -3799,10 +3801,21 @@
   }
 
   // ---- Gemini model fallback & friendly errors ----
-  const GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.8-flash'];
+  // v25: 무료 티어에서 503/429가 잦은 3.5/3.8 대신, 한가한 3.1 Flash-Lite·3.6 Flash를 포함한 5종 순환
+  const GEMINI_FALLBACK_MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
   const GEMINI_RETRYABLE_STATUS = [404, 429, 500, 503];
+  const GEMINI_BUSY_STATUS = [429, 503];
 
-  function geminiHttpError(status, errTxt) {
+  function geminiRetryAfterMs(value) {
+    if (!value) return 0;
+    const s = String(value).trim();
+    if (/^\d+(\.\d+)?$/.test(s)) return Math.min(2500, Math.max(0, Math.round(Number(s) * 1000)));
+    const t = Date.parse(s);
+    if (Number.isFinite(t)) return Math.min(2500, Math.max(0, t - Date.now()));
+    return 0;
+  }
+
+  function geminiHttpError(status, errTxt, retryAfter) {
     let detail = errTxt || '';
     try {
       const j = JSON.parse(errTxt);
@@ -3811,13 +3824,15 @@
     detail = String(detail || '').replace(/\s+/g, ' ').trim().slice(0, 140);
     const err = new Error(`API 오류 (${status})${detail ? `: ${detail}` : ''}`);
     err.status = status;
+    const retryMs = geminiRetryAfterMs(retryAfter);
+    if (retryMs > 0) err.retryAfterMs = retryMs;
     return err;
   }
 
   function geminiFriendlyError(err) {
     const status = err && err.status;
     let msg = '';
-    if (status === 503 || status === 429) msg = '지금 AI 서버가 잠시 혼잡해요. 몇 초 후 다시 눌러 주세요';
+    if (status === 503 || status === 429) msg = '지금 Google 무료 AI 서버가 잠시 혼잡해요. 몇 초 후 다시 눌러 주세요';
     else if (status === 400 || status === 401 || status === 403) msg = 'Gemini API 키나 설정이 올바르지 않아요. 설정에서 API 키를 확인해 주세요';
     else if (status === 404) msg = '선택한 Gemini 모델을 찾을 수 없어요. 설정에서 다른 모델을 선택해 주세요';
     else if (status === 500) msg = '지금 AI 서버에 일시적인 문제가 있어요. 몇 초 후 다시 눌러 주세요';
@@ -3834,18 +3849,43 @@
       if (m && !models.includes(m)) models.push(m);
     });
     let lastErr = null;
-    for (let i = 0; i < models.length; i++) {
+    const tryModel = async (model) => {
       try {
-        return await requestBuilder(models[i]);
+        return { ok: true, value: await requestBuilder(model) };
       } catch (err) {
         lastErr = err;
         const status = err && err.status;
+        // 400/401/403 등 설정 오류는 재시도 없이 즉시 실패
         if (!GEMINI_RETRYABLE_STATUS.includes(status)) throw geminiFriendlyError(err);
-        if (i < models.length - 1) {
-          // 503/429(일시적 과부하)는 짧은 지터 백오프 후 백업 모델로 자동 전환
-          const base = (status === 503 || status === 429) ? 400 : 150;
-          const wait = base + Math.floor(Math.random() * 200);
-          await new Promise(r => setTimeout(r, wait));
+        return { ok: false, err };
+      }
+    };
+    // Pass 1: 선택 모델을 맨 앞에 두고 5개 모델을 빠르게 순회 (~350ms 간격, Retry-After는 최대 2.5초까지 존중)
+    let busyCount = 0;
+    for (let i = 0; i < models.length; i++) {
+      const r = await tryModel(models[i]);
+      if (r.ok) return r.value;
+      const status = r.err && r.err.status;
+      if (GEMINI_BUSY_STATUS.includes(status)) busyCount++;
+      if (i < models.length - 1) {
+        const base = GEMINI_BUSY_STATUS.includes(status) ? 350 : 150;
+        const wait = Math.max(base, (r.err && r.err.retryAfterMs) || 0) + Math.floor(Math.random() * 120);
+        await new Promise(res => setTimeout(res, Math.min(2500, wait)));
+      }
+    }
+    // Pass 2: 모든 모델이 503/429(일시적 혼잡)였다면 ~1.2초 쉬었다가 가장 빠른 lite 모델 2종으로 한 번 더
+    if (busyCount === models.length) {
+      await new Promise(res => setTimeout(res, 1200));
+      const retryModels = [];
+      ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'].forEach(m => {
+        if (m && !retryModels.includes(m)) retryModels.push(m);
+      });
+      for (let i = 0; i < retryModels.length; i++) {
+        const r = await tryModel(retryModels[i]);
+        if (r.ok) return r.value;
+        if (i < retryModels.length - 1) {
+          const wait = Math.max(350, (r.err && r.err.retryAfterMs) || 0) + Math.floor(Math.random() * 120);
+          await new Promise(res => setTimeout(res, Math.min(2500, wait)));
         }
       }
     }
@@ -3882,7 +3922,7 @@
       });
       if (!res.ok) {
         const errTxt = await res.text().catch(() => '');
-        throw geminiHttpError(res.status, errTxt);
+        throw geminiHttpError(res.status, errTxt, res.headers && res.headers.get ? res.headers.get('Retry-After') : null);
       }
       return await res.json();
     };
@@ -4012,6 +4052,276 @@
     return { results: [], noKey: false, note: '영양정보를 찾지 못했어요. 다른 이름으로 검색하거나 직접 입력해 주세요' };
   }
 
+  // ---- v25: Barcode food lookup (Open Food Facts v2 → Gemini fallback) ----
+  function parseBarcodeProduct(code, p) {
+    if (!p) return null;
+    const n = p.nutriments || {};
+    const num = (...keys) => {
+      for (const k of keys) {
+        const v = Number(n[k]);
+        if (Number.isFinite(v) && v > 0) return v;
+      }
+      return 0;
+    };
+    const sv = {
+      kcal: num('energy-kcal_serving', 'energy_kcal_serving'),
+      carbs: num('carbohydrates_serving'),
+      protein: num('proteins_serving'),
+      fat: num('fat_serving'),
+    };
+    const pv = {
+      kcal: num('energy-kcal_100g', 'energy-kcal', 'energy_kcal_100g'),
+      carbs: num('carbohydrates_100g', 'carbohydrates'),
+      protein: num('proteins_100g', 'proteins'),
+      fat: num('fat_100g', 'fat'),
+    };
+    const hasServing = sv.kcal > 0 || sv.carbs > 0 || sv.protein > 0 || sv.fat > 0;
+    const v = hasServing ? sv : pv;
+    if (!(v.kcal > 0 || v.carbs > 0 || v.protein > 0 || v.fat > 0)) return null;
+    const name = String(p.product_name_ko || p.product_name || p.generic_name || '').trim() || `바코드 ${code}`;
+    const brand = String(p.brands || '').split(',').map(s => s.trim()).filter(Boolean)[0] || '';
+    const servingSize = String(p.serving_size || p.quantity || '').trim();
+    const serving = servingSize || (hasServing ? '1회 제공량' : '100g당');
+    const r1 = x => Math.max(0, Math.round(x * 10) / 10);
+    return {
+      name,
+      serving,
+      kcal: Math.max(0, Math.round(v.kcal)),
+      carbs: r1(v.carbs),
+      protein: r1(v.protein),
+      fat: r1(v.fat),
+      source: brand ? `Open Food Facts · ${brand}` : 'Open Food Facts',
+    };
+  }
+
+  async function lookupFoodByBarcode(code) {
+    const clean = String(code || '').replace(/\D/g, '');
+    if (clean.length < 6 || clean.length > 14) {
+      return { results: [], note: '바코드 번호를 정확히 입력해 주세요 (숫자 8~14자리)' };
+    }
+    // 1) Open Food Facts v2 (무료, API 키 불필요)
+    const fetchProduct = async () => {
+      const fields = 'product_name_ko,product_name,generic_name,brands,serving_size,quantity,nutriments';
+      const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(clean)}.json?fields=${fields}`;
+      const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 8000) : null;
+      try {
+        const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: ctrl ? ctrl.signal : undefined });
+        if (!res.ok) {
+          const err = new Error('Open Food Facts 오류 (' + res.status + ')');
+          err.status = res.status;
+          throw err;
+        }
+        return await res.json();
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+    try {
+      let data;
+      try {
+        data = await fetchProduct();
+      } catch (err) {
+        if (err && (err.status === 429 || err.status === 503)) {
+          await new Promise(r => setTimeout(r, 500));
+          data = await fetchProduct();
+        } else {
+          throw err;
+        }
+      }
+      if (data && Number(data.status) === 1 && data.product) {
+        const c = parseBarcodeProduct(clean, data.product);
+        if (c) return { results: [c], source: 'off' };
+      }
+    } catch (err) { /* 네트워크/오류 → 아래 Gemini 폴백으로 */ }
+    // 2) Gemini 폴백 (API 키가 저장돼 있을 때만)
+    if ((settings.geminiKey || '').trim()) {
+      try {
+        const results = await searchFoodWithGemini(`바코드 ${clean} 제품 영양성분`);
+        if (results && results.length) {
+          return { results: results.map(c => ({ ...c, source: c.source || 'Gemini 추정' })), source: 'gemini' };
+        }
+      } catch (err) { /* 찾지 못함 처리 */ }
+    }
+    return { results: [], note: `바코드(${clean}) 정보를 찾지 못했어요. 제품명으로 직접 검색해 주세요` };
+  }
+
+  function openBarcodeScanSheet(itemIdx, draft) {
+    let stream = null;
+    let scanTimer = null;
+    let closed = false;
+    let looking = false;
+    const stopCamera = () => {
+      if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
+      const v = document.getElementById('bc-video');
+      if (v) {
+        try { v.pause(); } catch {}
+        try { v.srcObject = null; } catch {}
+      }
+      if (stream) {
+        try { stream.getTracks().forEach(t => { try { t.stop(); } catch {} }); } catch {}
+        stream = null;
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); closeBarcode(); }
+    };
+    const closeBarcode = () => {
+      if (closed) return;
+      closed = true;
+      stopCamera();
+      document.removeEventListener('keydown', onKey);
+      window.__ironlogSheetCustomClose = null;
+      openDietReviewSheet(draft);
+    };
+    openSheet('바코드 검색', `
+      <div class="bc-video-wrap" id="bc-video-wrap">
+        <video id="bc-video" class="bc-video" playsinline muted autoplay></video>
+        <div class="bc-frame" aria-hidden="true"><span class="bc-guide"></span></div>
+        <div class="bc-status" id="bc-status">카메라를 준비하고 있어요…</div>
+      </div>
+      <div class="bc-manual">
+        <label for="bc-manual-input" class="bc-manual-label">바코드 번호 직접 입력</label>
+        <div class="bc-manual-row">
+          <input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" class="input bc-manual-input" id="bc-manual-input" placeholder="바코드 번호 직접 입력 (예: 8801056175801)" maxlength="14" aria-label="바코드 번호 직접 입력">
+          <button type="button" class="btn primary bc-lookup-btn" id="bc-lookup-btn">조회</button>
+        </div>
+        <div class="bc-note" id="bc-note">바코드 줄에 카메라를 맞추면 자동으로 인식해요. 카메라를 쓸 수 없을 때는 번호를 직접 입력해 주세요.</div>
+      </div>
+      <div class="bc-results" id="bc-results"></div>
+    `, (body) => {
+      const wrapEl = body.querySelector('#bc-video-wrap');
+      const statusEl = body.querySelector('#bc-status');
+      const manualInput = body.querySelector('#bc-manual-input');
+      const lookupBtn = body.querySelector('#bc-lookup-btn');
+      const noteEl = body.querySelector('#bc-note');
+      const resultsEl = body.querySelector('#bc-results');
+      const closeBtn = document.getElementById('sheet-close-btn');
+      if (closeBtn) closeBtn.onclick = closeBarcode;
+      const bg = document.getElementById('sheet-bg');
+      if (bg) bg.onclick = (e) => { if (e.target.id === 'sheet-bg') closeBarcode(); };
+      window.__ironlogSheetCustomClose = () => { closeBarcode(); return true; };
+      document.addEventListener('keydown', onKey);
+
+      const applyCandidate = (c) => {
+        const it = draft.items[itemIdx];
+        if (!it) return;
+        it.name = c.name || it.name || '바코드 식품';
+        it.amount = c.serving || it.amount || '1인분';
+        it.kcal = Math.max(0, Math.round(Number(c.kcal) || 0));
+        it.carbs = Math.max(0, Math.round((Number(c.carbs) || 0) * 10) / 10);
+        it.protein = Math.max(0, Math.round((Number(c.protein) || 0) * 10) / 10);
+        it.fat = Math.max(0, Math.round((Number(c.fat) || 0) * 10) / 10);
+        closeBarcode();
+        showToast(c.source ? `${it.name} 영양정보를 불러왔어요 · ${c.source}` : `${it.name} 영양정보를 불러왔어요`);
+      };
+
+      const runLookup = async (rawCode) => {
+        const code = String(rawCode == null ? manualInput.value : rawCode).replace(/\D/g, '');
+        if (!code) {
+          noteEl.className = 'bc-note err';
+          noteEl.textContent = '바코드 번호를 입력해 주세요';
+          manualInput.focus();
+          return;
+        }
+        if (looking) return;
+        if (code.length < 6 || code.length > 14) {
+          noteEl.className = 'bc-note err';
+          noteEl.textContent = '바코드 번호를 정확히 입력해 주세요 (숫자 8~14자리)';
+          return;
+        }
+        manualInput.value = code;
+        looking = true;
+        lookupBtn.disabled = true;
+        resultsEl.innerHTML = '';
+        noteEl.className = 'bc-note';
+        noteEl.innerHTML = `<span class="dr-search-spinner" style="display:inline-block;vertical-align:-2px;margin-right:6px;"></span>바코드(${esc(code)}) 정보를 찾고 있어요…`;
+        stopCamera();
+        const out = await lookupFoodByBarcode(code);
+        looking = false;
+        if (closed) return;
+        lookupBtn.disabled = false;
+        if (out.results && out.results.length === 1) { applyCandidate(out.results[0]); return; }
+        if (out.results && out.results.length > 1) {
+          noteEl.textContent = `바코드(${code}) 후보 ${out.results.length}개 · 탭해서 적용`;
+          resultsEl.innerHTML = out.results.map((c, ci) => `
+            <button type="button" class="dr-search-result" data-bc-pick="${ci}">
+              <div class="dr-sr-top"><span class="dr-sr-name">${esc(c.name)}</span><span class="dr-sr-kcal">${fmtVol(c.kcal)} kcal</span></div>
+              <div class="dr-sr-meta">${esc(c.serving || '1인분')} · 탄 ${fmtNum(c.carbs)} · 단 ${fmtNum(c.protein)} · 지 ${fmtNum(c.fat)}</div>
+              ${c.source ? `<div class="dr-sr-src">${esc(c.source)}</div>` : ''}
+            </button>
+          `).join('');
+          resultsEl.querySelectorAll('[data-bc-pick]').forEach(b => {
+            b.onclick = () => applyCandidate(out.results[Number(b.dataset.bcPick)]);
+          });
+          return;
+        }
+        noteEl.className = 'bc-note err';
+        noteEl.textContent = out.note || `바코드(${code}) 정보를 찾지 못했어요. 제품명으로 직접 검색해 주세요`;
+      };
+
+      lookupBtn.onclick = () => runLookup();
+      manualInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); runLookup(); }
+      });
+      manualInput.addEventListener('input', () => {
+        const digits = manualInput.value.replace(/\D/g, '').slice(0, 14);
+        if (digits !== manualInput.value) manualInput.value = digits;
+      });
+
+      // 실시간 카메라 스캐너 (BarcodeDetector + getUserMedia)
+      const startCamera = async () => {
+        const video = body.querySelector('#bc-video');
+        if (typeof window.BarcodeDetector === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          wrapEl.classList.add('off');
+          statusEl.textContent = '이 기기에서는 카메라 바코드 인식이 지원되지 않아요. 아래에 바코드 번호를 직접 입력해 주세요.';
+          return;
+        }
+        let detector = null;
+        try {
+          const want = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
+          let formats = want;
+          if (typeof window.BarcodeDetector.getSupportedFormats === 'function') {
+            const supported = await window.BarcodeDetector.getSupportedFormats();
+            formats = want.filter(f => supported.includes(f));
+          }
+          if (!formats.length) throw new Error('unsupported');
+          detector = new window.BarcodeDetector({ formats });
+        } catch (err) {
+          wrapEl.classList.add('off');
+          statusEl.textContent = '이 기기에서는 카메라 바코드 인식이 지원되지 않아요. 아래에 바코드 번호를 직접 입력해 주세요.';
+          return;
+        }
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+          if (closed) { stopCamera(); return; }
+          video.srcObject = stream;
+          try { await video.play(); } catch {}
+          statusEl.textContent = '바코드를 사각형 안에 맞춰 주세요';
+          scanTimer = setInterval(async () => {
+            if (closed || looking || !video || video.readyState < 2) return;
+            try {
+              const codes = await detector.detect(video);
+              if (codes && codes.length) {
+                const val = String(codes[0].rawValue || '').replace(/\D/g, '');
+                if (val.length >= 6) {
+                  if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
+                  try { if (navigator.vibrate) navigator.vibrate(30); } catch {}
+                  manualInput.value = val;
+                  runLookup(val);
+                }
+              }
+            } catch (err) { /* 프레임 감지 실패는 무시하고 다음 프레임에서 재시도 */ }
+          }, 280);
+        } catch (err) {
+          wrapEl.classList.add('off');
+          statusEl.textContent = '카메라를 열 수 없어요. 권한을 허용했는지 확인하거나 아래에 번호를 직접 입력해 주세요.';
+        }
+      };
+      startCamera();
+    });
+  }
+
   async function analyzeFoodPhotoWithGemini(base64Data, mimeType) {
     const apiKey = (settings.geminiKey || '').trim();
     if (!apiKey) throw new Error('NO_KEY');
@@ -4043,7 +4353,7 @@
       });
       if (!res.ok) {
         const errTxt = await res.text().catch(() => '');
-        throw geminiHttpError(res.status, errTxt);
+        throw geminiHttpError(res.status, errTxt, res.headers && res.headers.get ? res.headers.get('Retry-After') : null);
       }
       const data = await res.json();
       const rawText = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts || [])
@@ -4207,6 +4517,7 @@
               <div style="display:flex;gap:6px;align-items:center;">
                 <input type="text" class="input" style="padding:7px 9px;font-size:13.5px;flex:1.2;min-width:0;" data-f="name" data-i="${i}" placeholder="음식명 입력 후 🔍" value="${esc(it.name)}">
                 <button type="button" class="dr-search-btn" data-search-item="${i}" aria-label="영양정보 검색" title="공식 영양정보 검색">${glyph('search', 'glyph-sm')}</button>
+                <button type="button" class="dr-search-btn dr-barcode-btn" data-barcode-item="${i}" aria-label="바코드로 검색" title="바코드로 검색">${glyph('barcode', 'glyph-sm')}</button>
                 <input type="text" class="input" style="padding:7px 9px;font-size:12.5px;flex:0.8;min-width:0;" data-f="amount" data-i="${i}" placeholder="양 (예: 150g)" value="${esc(it.amount)}">
                 ${draft.items.length > 1 ? `<button class="icon-btn fill" style="width:30px;height:30px;flex-shrink:0;" data-del-item="${i}" aria-label="항목 삭제">×</button>` : ''}
               </div>
@@ -4510,6 +4821,9 @@
         };
         body.querySelectorAll('[data-search-item]').forEach(btn => {
           btn.onclick = () => runFoodSearch(Number(btn.dataset.searchItem));
+        });
+        body.querySelectorAll('[data-barcode-item]').forEach(btn => {
+          btn.onclick = () => openBarcodeScanSheet(Number(btn.dataset.barcodeItem), draft);
         });
         body.querySelectorAll('[data-f="name"]').forEach(inp => {
           inp.addEventListener('keydown', (e) => {
@@ -4830,14 +5144,14 @@
         <button class="icon-btn fill" id="diet-next-day" style="width:36px;height:36px;" aria-label="다음 날짜">›</button>
       </div>
 
-      <section class="hero-card">
+      <section class="hero-card diet-hero-card">
         <div class="diet-hero-top">
           <div>
             <div class="hero-kicker">오늘 섭취 칼로리</div>
             <div class="diet-kcal-big">${fmtVol(dayTotals.kcal)} <span style="font-size:16px;font-weight:600;opacity:.8;">kcal</span></div>
             <div class="diet-kcal-goal">목표 ${fmtVol(goals.kcal)} kcal · ${kOver ? `${fmtVol(Math.abs(remain))} kcal 초과` : `${fmtVol(remain)} kcal 남음`}</div>
           </div>
-          <button class="btn" id="diet-goal-btn" style="background:rgb(255 255 255 / .14);color:#fff;font-size:12.5px;padding:7px 11px;min-height:auto;flex-shrink:0;">목표</button>
+          <button class="btn diet-hero-goal-btn" id="diet-goal-btn" style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.08);color:#fff;font-size:12.5px;padding:7px 11px;min-height:auto;flex-shrink:0;">목표</button>
         </div>
         <div class="diet-kcal-track"><div class="diet-kcal-fill ${kOver ? 'over' : ''}" style="width:${kPct}%"></div></div>
         <div class="macro-grid">
@@ -4923,7 +5237,60 @@
 
     openSheet('식단 달력', `<div id="cal-body"></div>`, (body) => {
       const wrap = body.querySelector('#cal-body');
+      // v25: 년도·월 네이티브 <select> 선택(안드로이드 WebView에서는 라디오 버튼 팝업으로 열림)
+      const nowYear = new Date().getFullYear();
+      let yearSig = '';
+      const yearRange = () => {
+        let lo = Math.min(2020, calY);
+        let hi = Math.max(nowYear + 1, calY);
+        dietLogs.forEach(m => {
+          const y = m && m.dateKey ? Number(String(m.dateKey).slice(0, 4)) : NaN;
+          if (Number.isFinite(y) && y >= 1900 && y <= 3000) {
+            if (y < lo) lo = y;
+            if (y > hi) hi = y;
+          }
+        });
+        return [lo, hi];
+      };
+      const monthOpts = Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${i + 1}월</option>`).join('');
+      wrap.innerHTML = `
+        <div class="cal-head">
+          <div class="cal-ym-selects">
+            <span class="cal-sel-wrap"><select class="cal-sel cal-sel-year" id="cal-year-sel" aria-label="년도 선택"></select></span>
+            <span class="cal-sel-wrap"><select class="cal-sel cal-sel-month" id="cal-month-sel" aria-label="월 선택">${monthOpts}</select></span>
+          </div>
+          <div class="cal-nav-group">
+            <button class="cal-today-btn" id="cal-today-btn">오늘</button>
+            <button class="cal-nav-btn" id="cal-prev-m" aria-label="이전 달">‹</button>
+            <button class="cal-nav-btn" id="cal-next-m" aria-label="다음 달">›</button>
+          </div>
+        </div>
+        <div class="cal-weekdays">
+          ${['일', '월', '화', '수', '목', '금', '토'].map((w, i) => `<div class="cal-weekday ${i === 0 ? 'sun' : ''}">${w}</div>`).join('')}
+        </div>
+        <div class="cal-grid" id="cal-grid"></div>
+        <div class="cal-legend">
+          <span><i class="lg-has"></i>식단 기록 있는 날</span>
+          <span><i class="lg-none"></i>기록 없는 날</span>
+        </div>
+        <div style="margin-top:10px;font-size:12px;color:var(--quiet);line-height:1.5;">
+          식단이 기록된 날은 색으로 표시돼요. 날짜를 누르면 그 날의 식단을 바로 볼 수 있어요.
+        </div>
+      `;
+      const yearSel = wrap.querySelector('#cal-year-sel');
+      const monthSel = wrap.querySelector('#cal-month-sel');
+      const grid = wrap.querySelector('#cal-grid');
       const renderCal = () => {
+        const [lo, hi] = yearRange();
+        const sig = `${lo}-${hi}`;
+        if (sig !== yearSig) {
+          yearSig = sig;
+          let opts = '';
+          for (let y = lo; y <= hi; y++) opts += `<option value="${y}">${y}년</option>`;
+          yearSel.innerHTML = opts;
+        }
+        yearSel.value = String(calY);
+        monthSel.value = String(calM + 1);
         const logged = dietDatesWithLogs();
         const firstDow = new Date(calY, calM, 1).getDay(); // 0 = Sun
         const daysInMonth = new Date(calY, calM + 1, 0).getDate();
@@ -4939,47 +5306,36 @@
             <span>${d}</span><span class="cal-dot"></span>
           </button>`;
         }
-        wrap.innerHTML = `
-          <div class="cal-head">
-            <div class="cal-month-label">${calY}년 ${calM + 1}월</div>
-            <div class="cal-nav-group">
-              <button class="cal-today-btn" id="cal-today-btn">오늘</button>
-              <button class="cal-nav-btn" id="cal-prev-m" aria-label="이전 달">‹</button>
-              <button class="cal-nav-btn" id="cal-next-m" aria-label="다음 달">›</button>
-            </div>
-          </div>
-          <div class="cal-weekdays">
-            ${['일', '월', '화', '수', '목', '금', '토'].map((w, i) => `<div class="cal-weekday ${i === 0 ? 'sun' : ''}">${w}</div>`).join('')}
-          </div>
-          <div class="cal-grid">${cells}</div>
-          <div class="cal-legend">
-            <span><i class="lg-has"></i>식단 기록 있는 날</span>
-            <span><i class="lg-none"></i>기록 없는 날</span>
-          </div>
-          <div style="margin-top:10px;font-size:12px;color:var(--quiet);line-height:1.5;">
-            식단이 기록된 날은 색으로 표시돼요. 날짜를 누르면 그 날의 식단을 바로 볼 수 있어요.
-          </div>
-        `;
-        wrap.querySelector('#cal-prev-m').onclick = () => {
-          calM--; if (calM < 0) { calM = 11; calY--; }
-          renderCal();
-        };
-        wrap.querySelector('#cal-next-m').onclick = () => {
-          calM++; if (calM > 11) { calM = 0; calY++; }
-          renderCal();
-        };
-        wrap.querySelector('#cal-today-btn').onclick = () => {
-          const t = new Date();
-          calY = t.getFullYear(); calM = t.getMonth();
-          renderCal();
-        };
-        wrap.querySelectorAll('[data-cal-day]').forEach(btn => {
+        grid.innerHTML = cells;
+        grid.querySelectorAll('[data-cal-day]').forEach(btn => {
           btn.onclick = () => {
             dietDate = btn.dataset.calDay;
             closeSheet();
             renderApp();
           };
         });
+      };
+      yearSel.onchange = () => {
+        calY = Number(yearSel.value) || calY;
+        renderCal();
+      };
+      monthSel.onchange = () => {
+        const m = Number(monthSel.value) || 1;
+        calM = Math.max(0, Math.min(11, m - 1));
+        renderCal();
+      };
+      wrap.querySelector('#cal-prev-m').onclick = () => {
+        calM--; if (calM < 0) { calM = 11; calY--; }
+        renderCal();
+      };
+      wrap.querySelector('#cal-next-m').onclick = () => {
+        calM++; if (calM > 11) { calM = 0; calY++; }
+        renderCal();
+      };
+      wrap.querySelector('#cal-today-btn').onclick = () => {
+        const t = new Date();
+        calY = t.getFullYear(); calM = t.getMonth();
+        renderCal();
       };
       renderCal();
     });
@@ -5208,7 +5564,7 @@
         });
         if (!res.ok) {
           const errTxt = await res.text().catch(() => '');
-          throw geminiHttpError(res.status, errTxt);
+          throw geminiHttpError(res.status, errTxt, res.headers && res.headers.get ? res.headers.get('Retry-After') : null);
         }
         const data = await res.json();
         const text = ((data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [])

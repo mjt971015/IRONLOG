@@ -1,6 +1,6 @@
 {
-  "versionCode": 24,
-  "versionName": "1.1.22",
+  "versionCode": 25,
+  "versionName": "1.1.23",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "워크아웃 상단 여백 조정, 0kg/0회 체크 차단, 휴식 바 부드러운 애니메이션, 추천 루틴 추가, 목표 칼로리 계산기 이동, API 키 저장 버튼 흰색화, 알림 오른쪽 중복 아이콘 제거, 기록 상세 PR 세트 🏆 PR 배지 표시"
+  "notes": "식단 달력 년도·월 선택 드롭다운(라디오 팝업) 추가, 음식 바코드 검색 추가, 식단 메인 카드 다크 포레스트 그린 테마, Gemini 무료 백업 모델 5종·재시도 강화"
 }
