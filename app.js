@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 37;
-  const APP_VERSION_NAME = '1.1.35';
+  const APP_VERSION_CODE = 38;
+  const APP_VERSION_NAME = '1.1.36';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -4632,14 +4632,27 @@
 
   // ---- v30: Korean food name search (gapjigi.com/scan/search · 식약처/HACCP DB) ----
   const koreanFoodSearchPending = {};
+  // v38: /scan/p/{바코드} 뿐 아니라 /scan/r/{품목보고번호} 후보도 담는다.
   function normalizeKoreanFoodCandidate(c) {
     if (!c || typeof c !== 'object') return null;
-    const barcode = String(c.barcode || '').replace(/\D/g, '');
-    if (barcode.length < 8 || barcode.length > 14) return null;
+    let path = String(c.path || '').trim();
+    const rawBarcode = String(c.barcode || '').replace(/\D/g, '');
+    const rawCode = String(c.code || '').replace(/[^A-Za-z0-9]/g, '');
+    if (!/^\/scan\/[pr]\/[A-Za-z0-9]+$/.test(path)) {
+      if (rawBarcode.length >= 8 && rawBarcode.length <= 14) path = '/scan/p/' + rawBarcode;
+      else if (rawCode.length >= 8) path = '/scan/r/' + rawCode;
+      else return null;
+    }
+    const kind = path.startsWith('/scan/r/') ? 'r' : 'p';
+    const code = path.slice(path.lastIndexOf('/') + 1);
+    const barcode = kind === 'p' ? code : '';
     const name = String(c.name || '').trim();
     if (!name) return null;
     const kcal = Math.max(0, Math.round(Number(c.kcal) || 0));
     return {
+      path,
+      kind,
+      code,
       barcode,
       name,
       brand: String(c.brand || '').trim(),
@@ -4689,6 +4702,59 @@
         finish([]);
       }
     });
+  }
+
+  // ---- v38: 검색 후보 제품 페이지(/scan/p/·/scan/r/) 100g 영양성분 조회 ----
+  const koreanFoodPathPending = {};
+  function installKoreanFoodPathBridge() {
+    if (typeof window.__onKoreanFoodPathResult === 'function') return;
+    window.__onKoreanFoodPathResult = (callbackId, payload) => {
+      const key = String(callbackId == null ? '' : callbackId);
+      const done = koreanFoodPathPending[key];
+      if (!done) return;
+      delete koreanFoodPathPending[key];
+      let product = null;
+      if (payload) {
+        try {
+          const obj = typeof payload === 'string' ? JSON.parse(payload) : payload;
+          product = normalizeKoreanBarcodeProduct(obj);
+        } catch (err) { product = null; }
+      }
+      done(product);
+    };
+  }
+  function hasNativeKoreanFoodPath() {
+    return !!(window.IronlogNative && typeof window.IronlogNative.fetchKoreanFoodPath === 'function');
+  }
+  function fetchKoreanFoodPathNative(path) {
+    if (!hasNativeKoreanFoodPath()) return Promise.resolve(null);
+    const p = String(path || '');
+    if (!/^\/scan\/[pr]\/[A-Za-z0-9]+$/.test(p)) return Promise.resolve(null);
+    installKoreanFoodPathBridge();
+    return new Promise((resolve) => {
+      const cbId = 'kp_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        delete koreanFoodPathPending[cbId];
+        resolve(value);
+      };
+      const timer = setTimeout(() => finish(null), 15000);
+      koreanFoodPathPending[cbId] = finish;
+      try {
+        window.IronlogNative.fetchKoreanFoodPath(p, cbId);
+      } catch (err) {
+        finish(null);
+      }
+    });
+  }
+  async function fetchKoreanCandidateProduct(c) {
+    if (!c || !c.path) return null;
+    if (hasNativeKoreanFoodPath()) return await fetchKoreanFoodPathNative(c.path);
+    if (c.kind === 'p' && c.barcode) return await fetchKoreanBarcodeNative(c.barcode);
+    return null;
   }
 
   async function lookupFoodByBarcode(code) {
@@ -5905,7 +5971,7 @@
               ${candidates.map((c, ci) => `
                 <button type="button" class="dr-search-result" data-dr-kr-pick="${ci}">
                   <div class="dr-sr-top"><span class="dr-sr-name">${esc(c.name)}</span>${c.kcal > 0 ? `<span class="dr-sr-kcal">${fmtVol(c.kcal)} kcal</span>` : ''}</div>
-                  <div class="dr-sr-meta">${esc([c.brand, c.category].filter(Boolean).join(' · ') || '제조사 정보 없음')} · 바코드 ${esc(c.barcode)}</div>
+                  <div class="dr-sr-meta">${esc([c.brand, c.category].filter(Boolean).join(' · ') || '제조사 정보 없음')} · ${c.kind === 'r' ? '품목보고번호' : '바코드'} ${esc(c.code || c.barcode || '')}</div>
                   <div class="dr-sr-src">식약처·HACCP DB${c.kcal > 0 ? ' · 100g당' : ''}</div>
                 </button>
               `).join('')}
@@ -5925,7 +5991,7 @@
               if (!c) return;
               const seq = foodSearchSeq;
               showSearchPanel(idx, `<div class="dr-search-loading"><span class="dr-search-spinner"></span><span>"${esc(c.name)}" 100g 영양성분을 불러오고 있어요…</span></div>`);
-              const prod = await fetchKoreanBarcodeNative(c.barcode);
+              const prod = await fetchKoreanCandidateProduct(c);
               if (seq !== foodSearchSeq) return;
               if (prod) {
                 fillItemFromCandidate(idx, Object.assign({}, prod, { name: prod.name || c.name }));
@@ -5968,11 +6034,14 @@
             <div class="dr-search-note">${esc(note)}</div>
             <div class="dr-search-actions">
               ${hasKr ? `<button type="button" class="dr-search-action" id="dr-search-kr-back">식약처 DB 후보 다시 보기</button>` : ''}
-              <button type="button" class="dr-search-close" id="dr-search-close">닫기</button>
+              <button type="button" class="dr-search-action" id="dr-search-ai">AI로 다시 검색</button>
+              <button type="button" class="dr-search-close" id="dr-search-close">직접 입력</button>
             </div>
           `);
           const backBtn = body.querySelector('#dr-search-kr-back');
           if (backBtn) backBtn.onclick = () => renderKoreanFoodPanel(idx, q, koreanCandidates);
+          const aiBtnEmpty = body.querySelector('#dr-search-ai');
+          if (aiBtnEmpty) aiBtnEmpty.onclick = () => runAiFoodSearch(idx, q, koreanCandidates);
           if (out.noKey) showToast('프랜차이즈 공식 메뉴 검색은 설정에서 무료 Gemini API 키를 넣어 주세요');
         };
         const runAiFoodSearch = async (idx, q, koreanCandidates) => {
@@ -6008,7 +6077,7 @@
             if (exactSingle) {
               // 정확히 하나로 바로 매칭되면 탭 없이 100g 영양성분 자동 입력
               showSearchPanel(idx, `<div class="dr-search-loading"><span class="dr-search-spinner"></span><span>"${esc(kc[0].name)}" 100g 영양성분을 불러오고 있어요…</span></div>`);
-              const prod = await fetchKoreanBarcodeNative(kc[0].barcode);
+              const prod = await fetchKoreanCandidateProduct(kc[0]);
               if (seq !== foodSearchSeq) return;
               if (prod) {
                 fillItemFromCandidate(idx, Object.assign({}, prod, { name: prod.name || kc[0].name }));
