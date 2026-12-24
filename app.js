@@ -5630,7 +5630,9 @@
     const protein = Math.round(smm > 0 ? Math.max(w * 1.8, smm * 4.4) : w * proMult);
     const fat = Math.max(Math.round(w * 0.7), Math.round((kcal * 0.25) / 9));
     const carbs = Math.max(50, Math.round((kcal - protein * 4 - fat * 9) / 4));
-    const pctOf = (g, perG) => Math.max(0, Math.min(100, Math.round((g * perG / Math.max(1, kcal)) * 100)));
+    const macroKcal = carbs * 4 + protein * 4 + fat * 9;
+    const pctDenom = Math.max(1, kcal, macroKcal);
+    const pctOf = (g, perG) => Math.max(0, Math.min(100, Math.round((g * perG / pctDenom) * 100)));
     const carbsPct = pctOf(carbs, 4);
     const proteinPct = pctOf(protein, 4);
     const fatPct = pctOf(fat, 9);
