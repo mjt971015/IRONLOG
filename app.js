@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 34;
-  const APP_VERSION_NAME = '1.1.32';
+  const APP_VERSION_CODE = 35;
+  const APP_VERSION_NAME = '1.1.33';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -315,7 +315,7 @@
     `, (sBody) => {
       sBody.querySelector('#upd-cancel').onclick = closeSheet;
       sBody.querySelector('#upd-go').onclick = () => { openUpdateUrl(remote.apkUrl, remote.versionCode); closeSheet(); };
-    });
+    }, { key: 'update', reopen: () => showUpdateSheet(remote) });
   }
   async function checkForUpdate(opts) {
     const manual = !!(opts && opts.manual);
@@ -484,7 +484,7 @@
           showToast(`${EX_SORT_LABELS[settings.exSort]}으로 정렬했어요`);
         };
       });
-    });
+    }, { key: 'exsort', reopen: () => openExSortSheet(onDone) });
   }
 
   function filterExercises(q, part, equip, favOnly) {
@@ -1578,11 +1578,31 @@
   }
 
   // ---- Modals / Sheets ----
+  // v35: Android 뒤로가기로 시트를 한 겹씩 닫는다. 하위 시트(예: 설정 → 주기 캘린더)는
+  // 닫을 때 부모 시트로 복귀하도록 reopen 클로저를 스택에 쌓아 둔다.
+  let activeSheetMeta = null; // { key, reopen }
+  let sheetBackStack = [];
+
+  function pushSheetMeta(key, reopen) {
+    const root = document.getElementById('sheet-root');
+    const wasOpen = !!root && root.innerHTML.trim().length > 0;
+    if (wasOpen && activeSheetMeta && activeSheetMeta.key !== key) {
+      if (typeof activeSheetMeta.reopen === 'function') sheetBackStack.push(activeSheetMeta);
+    }
+    activeSheetMeta = { key, reopen: typeof reopen === 'function' ? reopen : null };
+    window.__ironlogSheetCustomClose = null;
+  }
+
   function closeSheet() {
     document.getElementById('sheet-root').innerHTML = '';
+    activeSheetMeta = null;
+    sheetBackStack = [];
+    window.__ironlogSheetCustomClose = null;
   }
-  function openSheet(title, bodyHtml, onReady) {
+  function openSheet(title, bodyHtml, onReady, meta) {
     const root = document.getElementById('sheet-root');
+    const m = meta || {};
+    pushSheetMeta(m.key || ('title:' + title), m.reopen || null);
     root.innerHTML = `
       <div class="sheet-backdrop" id="sheet-bg">
         <div class="sheet" role="dialog" aria-modal="true">
@@ -1843,7 +1863,7 @@
         };
       }
       renderBody(body);
-    });
+    }, { key: 'picker:' + (opts.title || '운동 선택'), reopen: () => openExercisePicker(opts) });
   }
 
   // ---- Custom Exercise Sheet ----
@@ -1877,7 +1897,7 @@
         if (onCreated) onCreated(ex);
         else renderApp();
       };
-    });
+    }, { key: 'customex', reopen: () => openCustomExerciseSheet(onCreated) });
   }
 
   // ---- SVG Line Chart Builder ----
@@ -1994,14 +2014,16 @@
           showToast('삭제했어요');
         };
       }
-    });
+    }, { key: 'exdetail:' + exId, reopen: () => openExerciseDetail(exId) });
   }
 
   // ---- Routine / Template Editor ----
-  function openTemplateEditor(tpl) {
-    let draft = tpl
-      ? { id: tpl.id, name: tpl.name, exercises: tpl.exercises.slice(), isNew: false }
-      : { id: uid('tpl_'), name: '', exercises: [], isNew: true };
+  function openTemplateEditor(tpl, restoreDraft) {
+    let draft = restoreDraft
+      ? { id: restoreDraft.id, name: restoreDraft.name || '', exercises: (restoreDraft.exercises || []).slice(), isNew: !!restoreDraft.isNew }
+      : (tpl
+        ? { id: tpl.id, name: tpl.name, exercises: tpl.exercises.slice(), isNew: false }
+        : { id: uid('tpl_'), name: '', exercises: [], isNew: true });
 
     function render(body) {
       const exListHtml = draft.exercises.map((id, i) => {
@@ -2067,7 +2089,10 @@
       }
     }
 
-    openSheet(draft.isNew ? '새 루틴 만들기' : '루틴 편집', '<div id="tpl-ed-wrap"></div>', (body) => render(body));
+    openSheet(draft.isNew ? '새 루틴 만들기' : '루틴 편집', '<div id="tpl-ed-wrap"></div>', (body) => render(body), {
+      key: 'tpl:' + draft.id,
+      reopen: () => openTemplateEditor(tpl, { id: draft.id, name: draft.name, exercises: draft.exercises.slice(), isNew: draft.isNew }),
+    });
   }
 
   // ---- History Detail Sheet ----
@@ -2124,7 +2149,7 @@
         closeSheet();
         startWorkout(log.name, (log.exercises || []).map(e => e.id), null);
       };
-    });
+    }, { key: 'logdetail:' + logId, reopen: () => openLogDetail(logId) });
   }
 
   // ---- v31: 여성 주기 캘린더 (생리 예정일·배란일·가임기 예상 + 주기별 운동·식단 컨디션 팁) ----
@@ -2431,7 +2456,7 @@
       if (sheetBg) sheetBg.onclick = (e) => { if (e.target.id === 'sheet-bg') { closeSheet(); renderApp(); } };
       renderSummary();
       renderCal();
-    });
+    }, { key: 'cycle', reopen: () => openCycleSheet() });
   }
 
   // ---- Settings & Strong CSV Import/Export ----
@@ -2657,7 +2682,7 @@
       body.querySelector('#csv-export-btn').onclick = exportCsv;
       const verCheckBtn = body.querySelector('#version-check-btn');
       if (verCheckBtn) verCheckBtn.onclick = () => checkForUpdate({ manual: true });
-    });
+    }, { key: 'settings', reopen: () => openSettingsSheet() });
   }
 
   function exportJsonBackup() {
@@ -4646,6 +4671,9 @@
   }
 
   function openBarcodeScanSheetUI(itemIdx, draft, opts) {
+    if (typeof activeBarcodeCleanup === 'function') {
+      try { activeBarcodeCleanup(); } catch (e) {}
+    }
     const options = opts || {};
     const nativeMode = !!options.native;
     const standalone = !!options.standalone || !draft;
@@ -4684,13 +4712,20 @@
     const onKey = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); closeBarcode(); }
     };
-    const closeBarcode = () => {
-      if (closed) return;
-      closed = true;
+    const cleanupBarcodeSheet = () => {
       stopCamera();
       document.removeEventListener('keydown', onKey);
       window.__ironlogSheetCustomClose = null;
+      if (activeBarcodeCleanup === cleanupBarcodeSheet) activeBarcodeCleanup = null;
+    };
+    activeBarcodeCleanup = cleanupBarcodeSheet;
+    const closeBarcode = () => {
+      if (closed) return;
+      closed = true;
+      cleanupBarcodeSheet();
       if (standalone) { closeSheet(); return; }
+      // v35: 식단 분석/수정 시트로 돌아갈 때는 시트 스택을 초기화한다 (뒤로가기로 바코드가 다시 열리지 않게)
+      closeSheet();
       openDietReviewSheet(draft);
     };
     openSheet('바코드 검색', `
@@ -5048,7 +5083,7 @@
       } else {
         startCamera();
       }
-    });
+    }, { key: 'barcode' });
   }
 
   // ---- v27: Android Native Google ML Kit barcode scanner (play-services-code-scanner) ----
@@ -5057,6 +5092,7 @@
   }
 
   let nativeBarcodeCtx = null;
+  let activeBarcodeCleanup = null;
 
   function sanitizeBarcodeDigits(raw) {
     // 문자열 그대로 숫자만 남긴다 — Number()를 쓰지 않아 EAN-13/UPC-A/EAN-8의 앞자리 0을 보존
@@ -5080,14 +5116,30 @@
       openBarcodeScanSheetUI(ctx.itemIdx, ctx.draft, { ...baseOpts, code, autoLookup: true });
     };
     window.__onNativeBarcodeCanceled = () => {
-      // 사용자가 네이티브 스캐너를 닫음 — 열려 있는 시트는 그대로 둔다
+      // v35: 사용자가 네이티브 스캐너를 뒤로가기/X로 닫음 → 웹 카메라 시트로 폴백하지 않고 식단 화면으로 바로 복귀
+      cancelNativeBarcodeToDiet();
     };
-    window.__onNativeBarcodeFailed = () => {
+    window.__onNativeBarcodeFailed = (msg) => {
       const ctx = nativeBarcodeCtx;
+      const reason = String(msg == null ? '' : msg);
+      // v35: 일부 기기(ML Kit 16.1.0)는 뒤로가기/X 취소를 failure("Failed to scan code.")로 돌려준다 → 웹 카메라 시트 없이 식단으로 복귀
+      if (/cancel|취소|failed to scan code/i.test(reason)) { cancelNativeBarcodeToDiet(); return; }
       if (!ctx) return;
       showToast('네이티브 스캐너를 열 수 없어요. 카메라 바코드 스캔으로 전환할게요');
       openBarcodeScanSheetUI(ctx.itemIdx, ctx.draft, { native: false, standalone: !!ctx.standalone });
     };
+  }
+
+  // v35: 네이티브 스캐너 취소 → 바코드 시트/카메라 스트림 정리 후 식단 화면으로 바로 복귀
+  function cancelNativeBarcodeToDiet() {
+    nativeBarcodeCtx = null;
+    if (typeof activeBarcodeCleanup === 'function') {
+      try { activeBarcodeCleanup(); } catch (e) {}
+    }
+    closeSheet();
+    currentTab = 'diet';
+    renderApp();
+    try { window.scrollTo(0, 0); } catch (e) {}
   }
 
   function launchNativeBarcodeScan(itemIdx, draft, opts) {
@@ -5257,7 +5309,7 @@
       };
       body.querySelector('#dk-set-btn').onclick = openSettingsSheet;
       body.querySelector('#dk-manual-btn').onclick = () => openDietManualDraft(previewPhoto || '');
-    });
+    }, { key: 'dietkey', reopen: () => openDietKeyHelpSheet(previewPhoto) });
   }
 
   function openDietReviewSheet(draft) {
@@ -5763,7 +5815,7 @@
           renderApp();
           showToast(isEdit ? '식단을 수정했어요' : '식단을 기록했어요!');
         };
-      });
+      }, { key: 'dietreview:' + (draft.id || 'new'), reopen: () => openDietReviewSheet(draft) });
     };
     draw();
   }
@@ -6333,7 +6385,7 @@
         showToast('일일 식단 목표를 저장했어요');
       };
       updateCalcBox();
-    });
+    }, { key: 'dietgoal', reopen: () => openDietGoalSheet() });
   }
 
   function renderDietTab() {
@@ -6596,7 +6648,7 @@
         renderCal();
       };
       renderCal();
-    });
+    }, { key: 'dietcal', reopen: () => openDietCalendarSheet() });
   }
 
   // ---- Main Render ----
@@ -6845,6 +6897,7 @@
 
   function openIronTeacherSheet() {
     const root = document.getElementById('sheet-root');
+    pushSheetMeta('coach', openIronTeacherSheet);
     root.innerHTML = `
       <div class="sheet-backdrop" id="coach-backdrop">
         <div class="sheet coach-sheet" role="dialog" aria-modal="true" aria-label="아이언쌤">
@@ -7101,6 +7154,68 @@
 
     renderMiniBar();
   }
+
+  // ---- v35: Android 하드웨어 뒤로가기 전역 처리 (MainActivity OnBackPressedCallback → 호출) ----
+  // 반환값: true = 앱이 소비(화면 전환/닫기 완료), false = Kotlin이 두 번 눌러 종료 처리
+  window.__ironlogHandleBack = window.__handleBackPress = function () {
+    try {
+      // 1) 맨 위 임시 오버레이/팝오버부터 닫기 (세트 타입 선택, 음식 검색 패널)
+      const typePop = document.getElementById('set-type-popover');
+      const typeBack = document.getElementById('set-type-pop-backdrop');
+      if (typePop || typeBack) {
+        if (typeBack) typeBack.remove();
+        if (typePop) typePop.remove();
+        return true;
+      }
+      const foodSearchPanel = document.getElementById('dr-search-panel');
+      if (foodSearchPanel) { foodSearchPanel.remove(); return true; }
+
+      // 2) 열려 있는 시트/모달은 맨 위 하나만 닫기 (하위 시트는 부모 시트로 복귀)
+      const sheetRoot = document.getElementById('sheet-root');
+      const hasSheet = !!sheetRoot && sheetRoot.innerHTML.trim().length > 0;
+      if (hasSheet) {
+        if (typeof window.__ironlogSheetCustomClose === 'function') {
+          try {
+            if (window.__ironlogSheetCustomClose() !== false) return true;
+          } catch (e) {}
+        }
+        if (sheetBackStack.length) {
+          const parent = sheetBackStack.pop();
+          sheetRoot.innerHTML = '';
+          activeSheetMeta = null;
+          window.__ironlogSheetCustomClose = null;
+          if (parent && typeof parent.reopen === 'function') {
+            parent.reopen();
+            return true;
+          }
+        }
+        closeSheet();
+        renderApp();
+        return true;
+      }
+
+      // 3) 전체 화면 운동 기록 중이면 최소화 (운동·타이머는 그대로 유지)
+      if (activeWorkout && loggerOpen) {
+        loggerOpen = false;
+        renderLogger();
+        renderMiniBar();
+        return true;
+      }
+
+      // 4) 다른 탭이면 '운동 시작' 탭으로 이동
+      if (currentTab !== 'start') {
+        currentTab = 'start';
+        renderApp();
+        try { window.scrollTo(0, 0); } catch (e) {}
+        return true;
+      }
+
+      // 5) '운동 시작' 루트 화면 → Kotlin이 두 번 눌러 종료(한 번 더 누르면 종료돼요) 처리
+      return false;
+    } catch (e) {
+      return false;
+    }
+  };
 
   // ---- Init ----
   document.querySelectorAll('.nav-btn').forEach(btn => {

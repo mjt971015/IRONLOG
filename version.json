@@ -1,6 +1,6 @@
 {
-  "versionCode": 34,
-  "versionName": "1.1.32",
+  "versionCode": 35,
+  "versionName": "1.1.33",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "주기 버튼 표시 시 헤더 제목·아이언쌤·설정 버튼 크기 유지"
+  "notes": "바코드 스캔 취소 시 식단 화면 바로 복귀, 안드로이드 뒤로가기 전면 지원(시트 닫기·운동 최소화·두 번 눌러 종료)"
 }
