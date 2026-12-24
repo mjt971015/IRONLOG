@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 43;
-  const APP_VERSION_NAME = '1.1.41';
+  const APP_VERSION_CODE = 44;
+  const APP_VERSION_NAME = '1.1.42';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -57,7 +57,7 @@
   const DEFAULT_MEAL_TYPES = ['아침', '점심', '저녁', '간식'];
   let settings = {
     unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true,
-    soundOn: true, vibrateOnSet: false, cycleEnabled: false,
+    soundOn: true, alertVolume: 50, vibrateOnSet: false, cycleEnabled: false,
     keepAwake: true, exRestMap: {}, exSort: 'auto',
     geminiKey: '', geminiModel: 'gemini-3.5-flash-lite',
     dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
@@ -109,6 +109,21 @@
       }, 500);
     }, 1600);
   }
+  // v44: 세트 완료(✓) 검증 실패 시 토스트 대신 해당 세트 행 바로 아래 붉은 인라인 문구
+  function clearSetRowError(row) {
+    if (!row) return;
+    const n = row.nextElementSibling;
+    if (n && n.classList && n.classList.contains('set-row-err')) n.remove();
+  }
+  function showSetRowError(row, msg) {
+    if (!row) return;
+    clearSetRowError(row);
+    const d = document.createElement('div');
+    d.className = 'set-row-err';
+    d.setAttribute('role', 'alert');
+    d.textContent = msg;
+    row.insertAdjacentElement('afterend', d);
+  }
 
   // ---- Sound Effects (Web Audio API, synthesized — no external files) ----
   let audioCtx = null;
@@ -120,6 +135,42 @@
       if (audioCtx.state === 'suspended') { try { audioCtx.resume(); } catch {} }
       return audioCtx;
     } catch { return null; }
+  }
+  // v44: 알림 볼륨(0~100, 기본 50)을 모든 Web Audio 출력에 적용하는 마스터 버스.
+  // 기본 50%에서도 기존 100%보다 분명하게 크게 들리도록 50% → 2.0배, 100% → 4.0배로 증폭하고
+  // DynamicsCompressor로 100%에서도 찢어짐/클리핑을 막는다.
+  const DEFAULT_ALERT_VOLUME = 50;
+  function clampAlertVolume(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return DEFAULT_ALERT_VOLUME;
+    return Math.min(100, Math.max(0, Math.round(n)));
+  }
+  function getAlertVolume() {
+    return clampAlertVolume(settings.alertVolume);
+  }
+  let audioMasterBus = null;
+  function getMasterInput(ctx) {
+    if (!audioMasterBus || audioMasterBus.ctx !== ctx) {
+      const input = ctx.createGain();
+      const comp = ctx.createDynamicsCompressor();
+      try {
+        comp.threshold.setValueAtTime(-4, ctx.currentTime);
+        comp.knee.setValueAtTime(8, ctx.currentTime);
+        comp.ratio.setValueAtTime(14, ctx.currentTime);
+        comp.attack.setValueAtTime(0.002, ctx.currentTime);
+        comp.release.setValueAtTime(0.14, ctx.currentTime);
+      } catch {}
+      input.connect(comp);
+      comp.connect(ctx.destination);
+      audioMasterBus = { ctx, input, comp };
+    }
+    const gain = (getAlertVolume() / 100) * 4.0;
+    try {
+      audioMasterBus.input.gain.setValueAtTime(gain, ctx.currentTime);
+    } catch {
+      try { audioMasterBus.input.gain.value = gain; } catch {}
+    }
+    return audioMasterBus.input;
   }
   function playTone(ctx, freq, start, dur, opts) {
     const o = opts || {};
@@ -134,7 +185,7 @@
     g.gain.exponentialRampToValueAtTime(peak, start + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
     osc.connect(g);
-    g.connect(ctx.destination);
+    g.connect(getMasterInput(ctx));
     osc.start(start);
     osc.stop(start + dur + 0.02);
   }
@@ -174,13 +225,13 @@
     g.gain.exponentialRampToValueAtTime(0.0001, start + decay);
     src.connect(bp);
     bp.connect(g);
-    g.connect(ctx.destination);
+    g.connect(getMasterInput(ctx));
     src.start(start);
     src.stop(start + decay + 0.02);
   }
 
-  function playSound(kind) {
-    if (!settings.soundOn) return;
+  function playSound(kind, force) {
+    if (!settings.soundOn && !force) return;
     const ctx = getAudioCtx();
     if (!ctx) return;
     try {
@@ -506,7 +557,7 @@
   function loadAll() {
     settings = {
       unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true,
-      soundOn: true, vibrateOnSet: false, cycleEnabled: false,
+      soundOn: true, alertVolume: 50, vibrateOnSet: false, cycleEnabled: false,
       keepAwake: true, exRestMap: {}, exSort: 'auto',
       geminiKey: '', geminiModel: 'gemini-3.5-flash-lite',
       dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
@@ -522,6 +573,7 @@
         if (!settings.exRestMap || typeof settings.exRestMap !== 'object') settings.exRestMap = {};
         if (settings.keepAwake === undefined) settings.keepAwake = true;
         if (settings.soundOn === undefined) settings.soundOn = true;
+        settings.alertVolume = clampAlertVolume(settings.alertVolume);
         if (settings.vibrateOnSet === undefined) settings.vibrateOnSet = false;
         if (!settings.exSort || (!EX_SORT_LABELS[settings.exSort] && settings.exSort !== 'auto')) settings.exSort = 'auto';
         settings.dietGoals = Object.assign({ kcal: 2400, carbs: 280, protein: 160, fat: 70 }, parsed.dietGoals || {});
@@ -753,6 +805,71 @@
     return streak;
   }
 
+  // ---- v44: 세트 증량 (완료한 세트 무게 × (1 + %)) ----
+  function calcIncreasedWeight(baseKg, pct) {
+    const b = Number(baseKg) || 0;
+    const p = Number(pct) || 0;
+    if (!(b > 0) || !(p > 0)) return 0;
+    return Math.round((b * (1 + p / 100)) * 2) / 2; // 0.5kg 단위 반올림
+  }
+  function getIncPct(item) {
+    const v = Number(item && item.incPct);
+    return Number.isFinite(v) && v > 0 ? Math.min(200, v) : 0;
+  }
+  function isFilledSetValue(val) {
+    const str = String(val == null ? '' : val).trim();
+    if (str === '') return false;
+    const n = Number(str);
+    return Number.isFinite(n) && n > 0;
+  }
+  function formatWeightNumber(v) {
+    return String(Math.round(v * 10) / 10);
+  }
+  // 증량 % 설정/변경 직후: 마지막으로 무게가 입력된 세트(완료 세트 우선) 바로 아래의 빈 세트를 채운다.
+  function applyIncAutoFill(item) {
+    const pct = getIncPct(item);
+    if (!(pct > 0)) return false;
+    const meta = getEx(item.id) || { mode: 'wr' };
+    if (meta.mode === 'time' || meta.mode === 'cardio') return false;
+    const sets = item.sets || [];
+    let anchor = -1;
+    for (let i = sets.length - 1; i >= 0; i--) {
+      if (sets[i].done && Number(sets[i].w) > 0) { anchor = i; break; }
+    }
+    if (anchor < 0) {
+      for (let i = sets.length - 1; i >= 0; i--) {
+        if (Number(sets[i].w) > 0) { anchor = i; break; }
+      }
+    }
+    if (anchor < 0) return false;
+    const next = sets[anchor + 1];
+    if (!next || next.done) return false;
+    if (isFilledSetValue(next.w) && !next.autoW) return false;
+    const v = calcIncreasedWeight(sets[anchor].w, pct);
+    if (!(v > 0)) return false;
+    next.w = formatWeightNumber(v);
+    next.autoW = true;
+    return true;
+  }
+  // 세트 완료(✓) 직후: 바로 다음 미완료·빈 세트에 방금 완료한 무게 × (1 + %) 자동 입력
+  function applyIncFromCompletedSet(item, sIdx) {
+    const pct = getIncPct(item);
+    if (!(pct > 0)) return false;
+    const meta = getEx(item.id) || { mode: 'wr' };
+    if (meta.mode === 'time' || meta.mode === 'cardio') return false;
+    const sets = item.sets || [];
+    const s = sets[sIdx];
+    if (!s || !(Number(s.w) > 0)) return false;
+    const next = sets[sIdx + 1];
+    if (!next || next.done) return false;
+    if (isFilledSetValue(next.w) && !next.autoW) return false; // 직접 입력한 값은 덮어쓰지 않음
+    const v = calcIncreasedWeight(s.w, pct);
+    if (!(v > 0)) return false;
+    next.w = formatWeightNumber(v);
+    next.autoW = true;
+    return true;
+  }
+
   // ---- Start / Manage Workout ----
   function getTimeOfDayWorkoutName(date) {
     const h = (date || new Date()).getHours();
@@ -780,7 +897,52 @@
     });
     return { setsDone, vol, elapsedSec: Math.max(0, Math.floor((Date.now() - activeWorkout.startedAt) / 1000)) };
   }
+  // v44: Android 네이티브 셸의 상단 알림(운동 타이머/휴식 카운트다운)을 현재 상태와 동기화한다.
+  // window.IronlogNative가 없는 웹/iOS에서는 아무 것도 하지 않는다.
+  let nativeNotifRestActive = false;
+  let nativeNotifDebounce = null;
+  function syncNativeWorkoutNotification() {
+    try {
+      const N = window.IronlogNative;
+      if (!N) return;
+      if (!activeWorkout || settings.liveNotif === false) {
+        nativeNotifRestActive = false;
+        if (typeof N.stopWorkout === 'function') N.stopWorkout();
+        return;
+      }
+      const title = activeWorkout.name || getTimeOfDayWorkoutName() || 'IRONLOG';
+      const { setsDone, vol } = calcActiveSummary();
+      const unit = settings.unit || 'kg';
+      const body = `${setsDone}세트 · ${fmtVol(vol)}${unit}`;
+      if (restState && restState.endAt > Date.now()) {
+        nativeNotifRestActive = true;
+        if (typeof N.startRest === 'function') {
+          const left = Math.max(0, Math.ceil((restState.endAt - Date.now()) / 1000));
+          const exLabel = restState.exName ? ` · ${restState.exName}` : '';
+          const restBody = `휴식 ${fmtDuration(left)} 남음 (~${fmtClockTime(restState.endAt)})${exLabel} · ${body}`;
+          N.startRest(title, restState.endAt, restBody);
+        }
+        return;
+      }
+      if (nativeNotifRestActive) {
+        nativeNotifRestActive = false;
+        if (typeof N.stopRest === 'function') {
+          N.stopRest(title, activeWorkout.startedAt, body);
+          return;
+        }
+      }
+      if (typeof N.startOrUpdateWorkout === 'function') {
+        N.startOrUpdateWorkout(title, activeWorkout.startedAt, body);
+      }
+    } catch {}
+  }
+  function scheduleNativeNotifSync() {
+    if (!window.IronlogNative) return;
+    clearTimeout(nativeNotifDebounce);
+    nativeNotifDebounce = setTimeout(() => { syncNativeWorkoutNotification(); }, 350);
+  }
   async function closeActiveNotification() {
+    syncNativeWorkoutNotification();
     try {
       if (!('serviceWorker' in navigator)) return;
       const reg = await navigator.serviceWorker.ready;
@@ -789,6 +951,7 @@
     } catch {}
   }
   async function syncActiveNotification(opts) {
+    syncNativeWorkoutNotification();
     try {
       if (!('Notification' in window) || !('serviceWorker' in navigator)) return;
       if (!activeWorkout || settings.liveNotif === false) {
@@ -854,7 +1017,7 @@
         // 이전 기록은 '이전' 열에만 표시한다. 현재 세트 입력값은 비워 두고 placeholder(0)만 보여 준다.
         sets.push({ type: 'N', w: '', r: '', done: false });
       }
-      return { id, note: '', sets };
+      return { id, note: '', sets, incPct: 0 };
     });
     activeWorkout = {
       id: uid('log_'),
@@ -1183,6 +1346,7 @@
       const prBest = getExercisePRBest(item.id);
       const customRest = settings.exRestMap && Number(settings.exRestMap[item.id]);
       const restSecForEx = getExRestSec(item.id);
+      const incPct = getIncPct(item);
       const isTime = meta.mode === 'time';
       const isCardio = meta.mode === 'cardio';
       const col1 = isCardio ? '분' : (isTime ? '초' : settings.unit);
@@ -1196,6 +1360,9 @@
         if (s.type === 'N') { normalCount++; label = String(normalCount); }
         const p = prev[sIdx];
         const prevTxt = p ? (isTime ? `${p.w || 0}초` : `${p.w || 0}${isCardio ? '분' : ''}×${p.r || 0}`) : '-';
+        const prevCell = p
+          ? `<button class="set-prev set-prev-btn" data-act="prev" title="이전 기록 입력">${esc(prevTxt)}</button>`
+          : `<div class="set-prev">-</div>`;
         const prInfo = (!isTime && !isCardio) ? evalActiveSetPR(item.id, item.sets, sIdx, prBest) : null;
         if (prInfo) exHasPR = true;
         if (s.done && s.type !== 'W' && !isTime && !isCardio) {
@@ -1208,7 +1375,7 @@
         return `
           <div class="set-row ${s.done ? 'done' : ''}" data-ex="${exIdx}" data-set="${sIdx}">
             <button class="set-type-btn ${s.type}" data-act="type" title="세트 유형 선택">${label}</button>
-            <div class="set-prev">${esc(prevTxt)}</div>
+            ${prevCell}
             <input class="set-input" type="number" step="0.5" inputmode="decimal" data-field="w" value="${esc(s.w)}" placeholder="0">
             <input class="set-input" type="${isTime ? 'text' : 'number'}" step="1" inputmode="${isTime ? 'text' : 'numeric'}" data-field="r" value="${esc(s.r)}" placeholder="0">
             <button class="set-rpe-btn ${s.rpe ? 'has-val' : ''}" data-act="rpe" title="RPE 선택">${s.rpe ? esc(s.rpe) : '-'}</button>
@@ -1243,7 +1410,10 @@
                 <h3 class="log-ex-name" data-act="detail">${esc(meta.ko)}${exHasPR ? `<span class="pr-badge">🏆 PR</span>` : ''}</h3>
                 <div class="log-ex-sub" style="display:flex;align-items:center;flex-wrap:wrap;gap:2px;">
                   <span>${esc(window.EQUIP_LABELS[meta.equip] || '')} · ${esc(meta.sub || window.PART_LABELS[meta.part] || '')}${bestSession1RM > 0 ? ` · e1RM ${bestSession1RM.toFixed(1)}${settings.unit}` : ''}</span>
-                  <button class="ex-rest-pill ${customRest >= 5 ? 'custom' : ''}" data-act="ex-rest" title="이 종목 기본 휴식시간 설정">⏱ ${restSecForEx}초</button>
+                  <span class="log-ex-pills">
+                    <button class="ex-rest-pill ${customRest >= 5 ? 'custom' : ''}" data-act="ex-rest" title="이 종목 기본 휴식시간 설정">⏱ ${restSecForEx}초</button>
+                    <button class="ex-rest-pill ex-inc-pill ${incPct > 0 ? 'on' : ''}" data-act="ex-inc" title="세트 증량 설정 (완료한 무게에서 %)">증량: ${incPct > 0 ? '+' + incPct + '%' : '없음'}</button>
+                  </span>
                 </div>
               </div>
             </div>
@@ -1301,6 +1471,7 @@
     document.getElementById('logger-name-input').oninput = (e) => {
       activeWorkout.name = e.target.value;
       saveActive();
+      scheduleNativeNotifSync();
     };
     document.getElementById('log-add-ex-btn').onclick = () => {
       openExercisePicker({
@@ -1316,10 +1487,11 @@
               r: '',
               done: false,
             }));
-            activeWorkout.exercises.push({ id, note: '', sets });
+            activeWorkout.exercises.push({ id, note: '', sets, incPct: 0 });
           });
           saveActive();
           renderLogger();
+          syncActiveNotification();
         },
       });
     };
@@ -1331,6 +1503,7 @@
       const exIdx = Number(card.dataset.exCard);
       const item = activeWorkout.exercises[exIdx];
       const meta = getEx(item.id) || { ko: item.id };
+      const prevSets = getPrevSets(item.id);
 
       card.querySelector('[data-act="detail"]').onclick = () => openExerciseDetail(item.id);
       const restPill = card.querySelector('[data-act="ex-rest"]');
@@ -1386,6 +1559,56 @@
           });
         };
       }
+      const incPill = card.querySelector('[data-act="ex-inc"]');
+      if (incPill) {
+        incPill.onclick = (ev) => {
+          ev.stopPropagation();
+          const curInc = getIncPct(item);
+          const presets = [0, 5, 10, 15, 20, 25, 30, 40, 50];
+          openSheet(`${meta.ko} · 증량`, `
+            <div style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin-bottom:12px;">
+              세트를 완료하면 그 무게에서 설정한 %만큼 늘린 무게를 다음 세트에 자동으로 넣어요.<br>
+              (0.5kg 단위 반올림 · 예: 60kg +10% → 66kg)
+            </div>
+            <div class="ex-inc-grid">
+              ${presets.map(p => `<button class="rpe-chip ${curInc === p ? 'active' : ''}" data-pick-exinc="${p}">${p === 0 ? '없음' : '+' + p + '%'}</button>`).join('')}
+            </div>
+            <div class="rest-custom-row">
+              <input type="number" class="input rest-custom-input" id="ex-inc-custom-input" inputmode="numeric" min="1" max="200" step="1" placeholder="직접 입력 (%) · 예: 12" value="${curInc > 0 && !presets.includes(curInc) ? curInc : ''}" aria-label="증량 퍼센트 직접 입력">
+              <button class="btn primary rest-custom-apply" id="ex-inc-custom-apply">적용</button>
+            </div>
+          `, (sBody) => {
+            const applyIncPct = (pctVal, toastMsg) => {
+              item.incPct = pctVal > 0 ? pctVal : 0;
+              if (item.incPct > 0) applyIncAutoFill(item);
+              saveActive();
+              closeSheet();
+              renderLogger();
+              syncActiveNotification();
+              if (toastMsg) showToast(toastMsg);
+            };
+            const applyCustomInc = () => {
+              const raw = sBody.querySelector('#ex-inc-custom-input').value.trim();
+              const v = Number(raw);
+              if (raw === '' || !Number.isInteger(v) || v < 1 || v > 200) {
+                showToast('1~200 사이 숫자를 입력해 주세요');
+                return;
+              }
+              applyIncPct(v, `증량: +${v}%`);
+            };
+            sBody.querySelector('#ex-inc-custom-apply').onclick = applyCustomInc;
+            sBody.querySelector('#ex-inc-custom-input').onkeydown = (e) => {
+              if (e.key === 'Enter') { e.preventDefault(); applyCustomInc(); }
+            };
+            sBody.querySelectorAll('[data-pick-exinc]').forEach(btn => {
+              btn.onclick = () => {
+                const v = Number(btn.dataset.pickExinc);
+                applyIncPct(v, v > 0 ? `증량: +${v}%` : '증량: 없음');
+              };
+            });
+          });
+        };
+      }
       card.querySelector('[data-act="replace"]').onclick = () => {
         openExercisePicker({
           title: '종목 교체',
@@ -1393,8 +1616,10 @@
           onPick: (ids) => {
             if (!ids.length) return;
             item.id = ids[0];
+            item.incPct = 0;
             saveActive();
             renderLogger();
+            syncActiveNotification();
           },
         });
       };
@@ -1402,6 +1627,7 @@
         activeWorkout.exercises.splice(exIdx, 1);
         saveActive();
         renderLogger();
+        syncActiveNotification();
       };
       card.querySelector('[data-act="note"]').oninput = (e) => {
         item.note = e.target.value;
@@ -1409,9 +1635,29 @@
       };
       card.querySelector('[data-act="add-set"]').onclick = () => {
         const last = item.sets[item.sets.length - 1];
-        item.sets.push({ type: 'N', w: last ? last.w : '', r: last ? last.r : '', done: false });
+        const nextSet = { type: 'N', w: last ? last.w : '', r: last ? last.r : '', done: false };
+        item.sets.push(nextSet);
+        // v44: 증량 설정 시 새로 추가하는 세트에 마지막 완료 세트 무게 × (1 + %) 자동 입력
+        const addPct = getIncPct(item);
+        const addMeta = getEx(item.id) || { mode: 'wr' };
+        if (addPct > 0 && addMeta.mode !== 'time' && addMeta.mode !== 'cardio' && ((last && last.done) || !isFilledSetValue(nextSet.w))) {
+          let anchorSet = null;
+          for (let i = item.sets.length - 2; i >= 0; i--) {
+            if (item.sets[i].done && Number(item.sets[i].w) > 0) { anchorSet = item.sets[i]; break; }
+          }
+          if (!anchorSet) {
+            for (let i = item.sets.length - 2; i >= 0; i--) {
+              if (Number(item.sets[i].w) > 0) { anchorSet = item.sets[i]; break; }
+            }
+          }
+          if (anchorSet) {
+            const incW = calcIncreasedWeight(anchorSet.w, addPct);
+            if (incW > 0) { nextSet.w = formatWeightNumber(incW); nextSet.autoW = true; }
+          }
+        }
         saveActive();
         renderLogger();
+        syncActiveNotification();
       };
       const delBtn = card.querySelector('[data-act="del-set"]');
       if (delBtn) {
@@ -1419,9 +1665,12 @@
           item.sets.pop();
           saveActive();
           renderLogger();
+          syncActiveNotification();
         };
       }
 
+      const cardIsTime = meta.mode === 'time';
+      const cardIsCardio = meta.mode === 'cardio';
       card.querySelectorAll('.set-row').forEach(row => {
         const sIdx = Number(row.dataset.set);
         const s = item.sets[sIdx];
@@ -1471,6 +1720,7 @@
               saveActive();
               closePop();
               renderLogger();
+              syncActiveNotification();
             };
           });
           const delThis = pop.querySelector('[data-pick-del]');
@@ -1483,6 +1733,7 @@
             saveActive();
             closePop();
             renderLogger();
+            syncActiveNotification();
           };
           document.body.appendChild(backdrop);
           document.body.appendChild(pop);
@@ -1511,26 +1762,61 @@
             });
           };
         }
+        // v44: '이전' 기록(70×15 등) 탭 → 이 세트에 무게·횟수 즉시 입력 (미기록 '-'는 버튼 아님)
+        const prevActBtn = row.querySelector('[data-act="prev"]');
+        if (prevActBtn) {
+          prevActBtn.onclick = () => {
+            if (s.done) return;
+            const pv = prevSets[sIdx];
+            if (!pv) return;
+            s.w = pv.w != null ? String(pv.w) : '';
+            if (!cardIsTime) s.r = pv.r != null ? String(pv.r) : '';
+            else if (pv.r != null && String(pv.r).trim() !== '') s.r = String(pv.r);
+            delete s.autoW;
+            clearSetRowError(row);
+            const wInp = row.querySelector('input[data-field="w"]');
+            if (wInp) wInp.value = s.w;
+            const rInp = row.querySelector('input[data-field="r"]');
+            if (rInp) rInp.value = s.r;
+            row.classList.remove('prev-flash');
+            void row.offsetWidth;
+            row.classList.add('prev-flash');
+            saveActive();
+            try { if (navigator.vibrate) navigator.vibrate(8); } catch {}
+            scheduleNativeNotifSync();
+          };
+        }
         row.querySelectorAll('input').forEach(inp => {
           inp.oninput = () => {
             s[inp.dataset.field] = inp.value;
+            delete s.autoW;
+            clearSetRowError(row);
             saveActive();
+            scheduleNativeNotifSync();
           };
         });
         row.querySelector('[data-act="done"]').onclick = () => {
-          // v24: 중량 또는 횟수가 0이거나 비어 있으면 완료 체크되지 않게 (해제는 언제나 허용)
+          // v44: 미입력 시 토스트 대신 해당 세트 아래 붉은 인라인 문구로 안내 (해제는 언제나 허용)
           if (!s.done) {
             const wNum = parseFloat(s.w);
             const rNum = parseFloat(s.r);
             // time 모드는 r이 메모(텍스트)라 초 값(w)만 확인한다.
             const badW = !Number.isFinite(wNum) || wNum <= 0;
-            const badR = meta.mode === 'time' ? false : (!Number.isFinite(rNum) || rNum <= 0);
+            const badR = cardIsTime ? false : (!Number.isFinite(rNum) || rNum <= 0);
             if (badW || badR) {
-              showToast('중량과 횟수를 입력해 주세요');
+              let errMsg;
+              if (cardIsTime) errMsg = '시간을 입력하세요';
+              else if (cardIsCardio) errMsg = (badW && badR) ? '시간과 거리/Lv를 입력하세요' : (badW ? '시간을 입력하세요' : '거리/Lv를 입력하세요');
+              else errMsg = (badW && badR) ? '중량과 횟수를 입력하세요' : (badW ? '중량을 입력하세요' : '횟수를 입력하세요');
+              showSetRowError(row, errMsg);
               return;
             }
+            clearSetRowError(row);
           }
           s.done = !s.done;
+          if (s.done) delete s.autoW;
+          // v44: 증량 설정 시 방금 완료한 세트 무게 × (1 + %)를 바로 다음 빈 세트에 자동 입력
+          if (s.done) applyIncFromCompletedSet(item, sIdx);
           // 빈 값은 이전 기록으로 채우지 않는다. 그대로 두면 완료 저장 시 0으로 처리된다.
           saveActive();
           if (s.done) {
@@ -2519,6 +2805,17 @@
           </div>
           <input type="checkbox" class="chk-box" id="set-sound-on" ${settings.soundOn !== false ? 'checked' : ''}>
         </label>
+        <div class="vol-card" style="margin-top:8px;">
+          <div class="vol-head">
+            <div style="font-size:14.5px;font-weight:650;">알림 볼륨</div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="vol-val" id="set-alert-volume-val">${clampAlertVolume(settings.alertVolume)}%</span>
+              <button type="button" class="btn sm" id="set-alert-volume-preview">미리 듣기</button>
+            </div>
+          </div>
+          <input type="range" class="vol-slider" id="set-alert-volume" min="0" max="100" step="1" value="${clampAlertVolume(settings.alertVolume)}" style="--vol:${clampAlertVolume(settings.alertVolume)}%" aria-label="알림 볼륨 (0~100%)">
+          <div style="font-size:12px;color:var(--quiet);margin-top:2px;">세트 체크·휴식 종료·PR 알림음 크기 (기본 50%)</div>
+        </div>
         <label class="chk-row" for="set-vibrate-set" style="margin-top:8px;">
           <div>
             <div style="font-size:14.5px;font-weight:650;">세트 체크 시 진동</div>
@@ -2647,6 +2944,28 @@
         if (settings.soundOn) { playSound('check'); showToast('효과음을 켰어요'); }
         else showToast('효과음을 껐어요');
       };
+      const volInp = body.querySelector('#set-alert-volume');
+      if (volInp) {
+        const volValEl = body.querySelector('#set-alert-volume-val');
+        const paintVol = () => {
+          const v = clampAlertVolume(volInp.value);
+          volInp.style.setProperty('--vol', v + '%');
+          if (volValEl) volValEl.textContent = v + '%';
+        };
+        paintVol();
+        volInp.oninput = () => {
+          settings.alertVolume = clampAlertVolume(volInp.value);
+          saveSettings();
+          paintVol();
+        };
+        volInp.onchange = () => {
+          settings.alertVolume = clampAlertVolume(volInp.value);
+          saveSettings();
+          paintVol();
+        };
+        const volPreviewBtn = body.querySelector('#set-alert-volume-preview');
+        if (volPreviewBtn) volPreviewBtn.onclick = () => playSound('rest_end', true);
+      }
       body.querySelector('#set-vibrate-set').onchange = (e) => {
         settings.vibrateOnSet = !!e.target.checked;
         saveSettings();
@@ -2961,6 +3280,10 @@
     '슈퍼랫풀': 'bk_12',
     '플레이트 로우 머신 뉴텍': 'bk_14',
     '밴치프레스 머신 파나타': 'ch_18',
+    // v44: 리버스 펙덱 명칭 수정(스탠딩→시티드) — 이전 표기 이름/CSV도 같은 종목(sh_16)으로 연결
+    '스탠딩 리어 델트 머신 (리버스 펙덱)': 'sh_16',
+    '스탠딩 리어 델트 머신': 'sh_16',
+    '시티드 리어 델트 머신 (리버스 펙덱)': 'sh_16',
   };
 
   function resolveCanonicalId(rawName) {
@@ -8183,6 +8506,8 @@
   if (activeWorkout) startElapsedLoop();
   renderApp();
   if (activeWorkout && loggerOpen) renderLogger();
+  // v44: 앱 시작 시 진행 중인 워크아웃이 있으면 상단 알림(네이티브/웹)을 즉시 재동기화
+  if (activeWorkout) syncActiveNotification();
   if (autoMerge.merged > 0) {
     setTimeout(() => showToast(`겹치는 ${autoMerge.merged}개 종목을 기본 DB로 자동 통합했어요!`), 400);
   }

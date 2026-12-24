@@ -1,6 +1,6 @@
 {
-  "versionCode": 43,
-  "versionName": "1.1.41",
+  "versionCode": 44,
+  "versionName": "1.1.42",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "연속 주간 기준 주 3회 이상·104주 상한 해제 + 설명 문구 추가"
+  "notes": "상단바 실시간 알림 복구, 세트 증량 버튼, 이전 기록 탭 입력, 인라인 검증 문구, 알림 볼륨 슬라이더(기본 50%), 리버스 펙덱 명칭 시티드 수정"
 }

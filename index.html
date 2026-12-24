@@ -890,6 +890,37 @@ input:focus, select:focus, textarea:focus {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* v44: '이전' 기록 탭 입력 버튼 + 세트 아래 붉은 인라인 검증 문구 */
+.set-prev-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 650;
+  padding: 0 0 0 4px;
+  border-radius: 6px;
+  text-decoration: underline dotted rgb(128 128 128 / .55);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.set-prev-btn:active { background: var(--accent-soft); color: var(--accent); transform: none; }
+@keyframes setPrevFlash {
+  0% { background: var(--accent-soft); }
+  100% { background: transparent; }
+}
+.set-row.prev-flash { animation: setPrevFlash .45s ease-out; }
+.set-row.done.prev-flash { animation: none; }
+.set-row-err {
+  color: #ff5c5c;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: left;
+  padding: 0 4px 6px 43px;
+  letter-spacing: -0.01em;
+}
 .set-input {
   width: 100%;
   height: 38px;
@@ -1164,6 +1195,59 @@ input:focus, select:focus, textarea:focus {
   border-width: 0 2.3px 2.3px 0;
   transform: rotate(45deg);
 }
+/* v44: 설정 — 알림 볼륨 드래그 바 (0~100%) */
+.vol-card {
+  background: var(--fill);
+  border-radius: 14px;
+  padding: 13px 14px;
+}
+.vol-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.vol-val {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--accent);
+  min-width: 38px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.vol-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) 0%, var(--accent) var(--vol, 50%), rgb(128 128 128 / .30) var(--vol, 50%), rgb(128 128 128 / .30) 100%);
+  margin: 10px 0 8px;
+  padding: 0;
+  cursor: pointer;
+}
+.vol-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--accent);
+  box-shadow: 0 2px 8px rgb(0 0 0 / .35);
+  cursor: pointer;
+}
+.vol-slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--accent);
+  cursor: pointer;
+}
+.vol-slider:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
 .hidden { display: none !important; }
 
 /* Diet Tab */
@@ -1876,6 +1960,27 @@ input:focus, select:focus, textarea:focus {
   border-color: rgb(59 130 246 / .32);
 }
 .ex-rest-pill:active { transform: scale(0.95); }
+/* v44: 세트 증량 pill (⏱ 휴식 pill 바로 오른쪽) */
+.log-ex-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.ex-inc-pill { margin-left: 0; padding: 2px 7px; }
+.ex-inc-pill.on {
+  background: rgb(245 158 11 / .16);
+  color: #D97706;
+  border-color: rgb(245 158 11 / .42);
+}
+@media (prefers-color-scheme: dark) {
+  .ex-inc-pill.on { color: #FBBF24; }
+}
+.ex-inc-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
 .ex-rest-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

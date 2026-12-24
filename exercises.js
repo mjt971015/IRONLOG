@@ -139,7 +139,7 @@ window.BUILTIN_EXERCISES = [
   ['sh_13', '사이드 래터럴 레이즈 머신', 'Lateral Raise Machine', 'shoulders', 'machine_pin', '측면 삼각근', '사레레머신 머신사레레 어께머신', 'wr'],
   ['sh_14', '케이블 사이드 래터럴 레이즈 (원암)', 'Single-Arm Cable Lateral Raise', 'shoulders', 'cable', '측면 삼각근', '케이블사레레 원암사레레', 'wr'],
   ['sh_15', '비하인드 케이블 래터럴 레이즈', 'Behind-the-Back Cable Lateral Raise', 'shoulders', 'cable', '측면 삼각근', '비하인드사레레', 'wr'],
-  ['sh_16', '스탠딩 리어 델트 머신 (리버스 펙덱)', 'Reverse Pec Deck Fly', 'shoulders', 'machine_pin', '후면 삼각근', '리버스펙덱 후면어깨 후면플라이', 'wr'],
+  ['sh_16', '시티드 리어 델트 머신 (리버스 펙덱)', 'Reverse Pec Deck Fly', 'shoulders', 'machine_pin', '후면 삼각근', '리버스펙덱 후면어깨 후면플라이 시티드리어델트 스탠딩리어델트', 'wr'],
   ['sh_17', '벤트오버 덤벨 리어 델트 레이즈', 'Bent-Over Reverse Fly (Dumbbell)', 'shoulders', 'dumbbell', '후면 삼각근', '벤트오버레터럴 후면사레레', 'wr'],
   ['sh_18', '인클라인 리어 델트 레이즈', 'Incline Chest-Supported Rear Delt Fly', 'shoulders', 'dumbbell', '후면 삼각근', '인클후면', 'wr'],
   ['sh_19', '케이블 페이스 풀 (로프)', 'Face Pull (Cable Rope)', 'shoulders', 'cable', '후면 삼각근/외회전', '페이스풀', 'wr'],
