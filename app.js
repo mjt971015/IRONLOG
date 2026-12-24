@@ -4676,6 +4676,10 @@
       return '';
     };
     const cat = findCat();
+    // 면류 보정: 100g당 열량이 높으면 건면(1봉/1인분 120g), 낮으면 조리된 한 그릇(1인분 500g) 기준
+    if (cat && cat.unit === '인분' && cat.g === 300 && /라면|우동|국수|냉면|짜장면|짬뽕|칼국수|쌀국수|소바|쫄면|당면/.test(nm)) {
+      cat.g = kcal100 >= 300 ? 120 : 500;
+    }
     let servingG = 0;
     let unit = '';
     let metric = '';
