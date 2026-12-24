@@ -1,6 +1,6 @@
 {
-  "versionCode": 33,
-  "versionName": "1.1.31",
+  "versionCode": 34,
+  "versionName": "1.1.32",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "안드로이드 하단 바 높이 복구, 상단 주기 버튼 현재 단계 표기(주기 · 난포기 등)"
+  "notes": "주기 버튼 표시 시 헤더 제목·아이언쌤·설정 버튼 크기 유지"
 }
