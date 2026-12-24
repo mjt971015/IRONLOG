@@ -2412,6 +2412,11 @@
         calM++; if (calM > 11) { calM = 0; calY++; }
         renderCal();
       };
+      // 닫을 때 식단 탭의 필 버튼(오늘 단계 표시)도 바로 갱신되게 다시 렌더링
+      const closeBtn = document.getElementById('sheet-close-btn');
+      if (closeBtn) closeBtn.onclick = () => { closeSheet(); renderApp(); };
+      const sheetBg = document.getElementById('sheet-bg');
+      if (sheetBg) sheetBg.onclick = (e) => { if (e.target.id === 'sheet-bg') { closeSheet(); renderApp(); } };
       renderSummary();
       renderCal();
     });
