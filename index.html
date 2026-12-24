@@ -2011,6 +2011,74 @@ input:focus, select:focus, textarea:focus {
 }
 
 /* ---- v25: Barcode food lookup ---- */
+/* ---- v36: 식단 수정 — 용량 숫자/단위 분리·행별 바코드·비율 자동 계산 ---- */
+.dr-serve-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+}
+.dr-serve-row input[type="number"] {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  min-height: 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 13px;
+  font-weight: 650;
+  text-align: right;
+  color: var(--text);
+  border: 1px solid rgb(0 0 0 / .08);
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.dr-serve-row input[type="number"]::-webkit-outer-spin-button,
+.dr-serve-row input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.dr-serve-row select {
+  flex: 0 0 78px;
+  width: 78px;
+  min-height: 0;
+  height: 34px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+  border: 1px solid rgb(0 0 0 / .08);
+}
+@media (prefers-color-scheme: dark) {
+  .dr-serve-row input[type="number"],
+  .dr-serve-row select { border-color: rgb(255 255 255 / .12); }
+}
+.dr-scaled-hint {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #EA580C;
+  background: rgb(234 88 12 / .13);
+  border-radius: 999px;
+  padding: 3px 7px;
+  white-space: nowrap;
+}
+.dr-empty-slot-hint {
+  background: var(--card);
+  border: 1px dashed var(--line, rgb(128 128 128 / .35));
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--quiet);
+}
+@media (max-width: 380px) {
+  .dr-serve-row { gap: 5px; }
+  .dr-serve-row select { flex-basis: 70px; width: 70px; padding: 4px 4px; }
+  .dr-scaled-hint { font-size: 10px; padding: 2px 6px; }
+}
 @media (max-width: 380px) {
   .diet-item-card > div:first-child { gap: 5px; }
   .dr-search-btn { width: 31px; height: 31px; }

@@ -1,6 +1,6 @@
 {
-  "versionCode": 35,
-  "versionName": "1.1.33",
+  "versionCode": 36,
+  "versionName": "1.1.34",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "바코드 스캔 취소 시 식단 화면 바로 복귀, 안드로이드 뒤로가기 전면 지원(시트 닫기·운동 최소화·두 번 눌러 종료)"
+  "notes": "식단 수정 식사 구분별 음식 분리, 용량 숫자·단위 칸 분리(비율 자동 계산), 항목별 바코드 버튼 추가"
 }

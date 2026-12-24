@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 35;
-  const APP_VERSION_NAME = '1.1.33';
+  const APP_VERSION_CODE = 36;
+  const APP_VERSION_NAME = '1.1.34';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -4022,6 +4022,92 @@
       fat: Math.round((acc.fat + (Number(it.fat) || 0)) * 10) / 10,
     }), { kcal: 0, carbs: 0, protein: 0, fat: 0 });
   }
+  // ---- v36: 식단 용량(숫자·단위) 분리 + 비율 자동 계산 헬퍼 ----
+  const SERVING_UNITS = ['g', 'ml', '개', '인분', '공기', '스푼', '컵', '팩'];
+  function round1(n) { return Math.round((Number(n) || 0) * 10 + 1e-9) / 10; }
+  function parseServingParts(servingStr) {
+    const raw = String(servingStr == null ? '' : servingStr).trim().replace(/,/g, '.');
+    if (!raw) return { amount: 100, unit: 'g' };
+    // "100g당", "30g", "2개", "200ml", "1공기 (210g)", "15cm 1개 (220g)" → 첫 번째 숫자+단위 조합
+    const numUnit = raw.match(/(\d+(?:\.\d+)?)\s*(ml|g|개|인분|공기|스푼|컵|팩)(?![a-zA-Z])/i);
+    if (numUnit) {
+      const amount = Number(numUnit[1]);
+      let unit = numUnit[2];
+      if (/^ml$/i.test(unit)) unit = 'ml';
+      else if (/^g$/i.test(unit)) unit = 'g';
+      if (Number.isFinite(amount)) return { amount: Math.round(amount * 100) / 100, unit: SERVING_UNITS.includes(unit) ? unit : 'g' };
+    }
+    if (/1\s*(?:회|인분)|한\s*(?:회|인분)/.test(raw)) return { amount: 1, unit: '인분' };
+    const bare = raw.match(/(\d+(?:\.\d+)?)/);
+    if (bare) {
+      const amount = Number(bare[1]);
+      if (Number.isFinite(amount)) return { amount: Math.round(amount * 100) / 100, unit: 'g' };
+    }
+    return { amount: 100, unit: 'g' };
+  }
+  function formatServing(amount, unit) {
+    const u = SERVING_UNITS.includes(unit) ? unit : 'g';
+    if (amount === '' || amount === null || amount === undefined) return '';
+    const a = Number(amount);
+    if (!Number.isFinite(a)) return '';
+    return `${Math.round(a * 100) / 100}${u}`;
+  }
+  function ensureItemParts(it) {
+    if (!it) return it;
+    if (it._amt === undefined || it._unit === undefined || it._unit === null) {
+      const p = parseServingParts(it.amount);
+      it._amt = p.amount;
+      it._unit = p.unit;
+    }
+    if (!SERVING_UNITS.includes(it._unit)) it._unit = 'g';
+    return it;
+  }
+  function setItemBaseToCurrent(it) {
+    ensureItemParts(it);
+    it._baseAmount = Number(it._amt) || 0;
+    it._baseUnit = it._unit || 'g';
+    it._baseKcal = Math.max(0, Math.round(Number(it.kcal) || 0));
+    it._baseCarb = round1(it.carbs);
+    it._baseProtein = round1(it.protein);
+    it._baseFat = round1(it.fat);
+  }
+  function ensureItemBase(it) {
+    ensureItemParts(it);
+    const hasBase = it._baseAmount !== undefined && it._baseAmount !== null && Number(it._baseAmount) > 0 && it._baseUnit === it._unit;
+    if (!hasBase) setItemBaseToCurrent(it);
+    return it;
+  }
+  function scaleItemMacros(it) {
+    const baseAmt = Number(it._baseAmount);
+    const amt = Number(it._amt);
+    if (it._baseUnit !== it._unit || !(baseAmt > 0) || it._amt === '' || !Number.isFinite(amt) || amt < 0) return false;
+    const ratio = amt / baseAmt;
+    it.kcal = Math.round((Number(it._baseKcal) || 0) * ratio);
+    it.carbs = round1((Number(it._baseCarb) || 0) * ratio);
+    it.protein = round1((Number(it._baseProtein) || 0) * ratio);
+    it.fat = round1((Number(it._baseFat) || 0) * ratio);
+    return true;
+  }
+  function isScaledItem(it) {
+    return it._baseUnit === it._unit && Number(it._baseAmount) > 0 && Number(it._amt) !== Number(it._baseAmount);
+  }
+  function itemForSave(it) {
+    const out = {
+      name: String(it.name == null ? '' : it.name),
+      amount: (it._amt !== undefined ? formatServing(it._amt, it._unit) : String(it.amount == null ? '' : it.amount)),
+      kcal: Math.max(0, Math.round(Number(it.kcal) || 0)),
+      carbs: Math.max(0, Math.round((Number(it.carbs) || 0) * 10) / 10),
+      protein: Math.max(0, Math.round((Number(it.protein) || 0) * 10) / 10),
+      fat: Math.max(0, Math.round((Number(it.fat) || 0) * 10) / 10),
+    };
+    ['_baseAmount', '_baseUnit', '_baseKcal', '_baseCarb', '_baseProtein', '_baseFat'].forEach(k => {
+      if (it[k] !== undefined && it[k] !== null) out[k] = it[k];
+    });
+    return out;
+  }
+  function newBlankDietItem() {
+    return { name: '', amount: '100g', kcal: 0, carbs: 0, protein: 0, fat: 0 };
+  }
   function resizeFoodImage(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -4770,11 +4856,16 @@
         const it = draft.items[itemIdx];
         if (!it) return;
         it.name = c.name || it.name || '바코드 식품';
-        it.amount = c.serving || it.amount || '1인분';
+        const parts = parseServingParts(c.serving || it.amount || '1인분');
+        it._amt = parts.amount;
+        it._unit = parts.unit;
+        it.amount = formatServing(parts.amount, parts.unit);
         it.kcal = Math.max(0, Math.round(Number(c.kcal) || 0));
         it.carbs = Math.max(0, Math.round((Number(c.carbs) || 0) * 10) / 10);
         it.protein = Math.max(0, Math.round((Number(c.protein) || 0) * 10) / 10);
         it.fat = Math.max(0, Math.round((Number(c.fat) || 0) * 10) / 10);
+        // v36: 스캔한 제공량·영양값을 자동 계산 기준(base)으로 저장
+        setItemBaseToCurrent(it);
         closeBarcode();
         showToast(c.source ? `${it.name} 영양정보를 불러왔어요 · ${c.source}` : `${it.name} 영양정보를 불러왔어요`);
       };
@@ -4876,13 +4967,20 @@
         }
         const submitBtn = addPanel.querySelector('#bc-add-submit');
         if (submitBtn) submitBtn.onclick = () => {
+          const sbParts = parseServingParts(sbProduct.serving || '1회 제공량');
           const item = {
             name: sbProduct.name || '바코드 식품',
-            amount: sbProduct.serving || '1회 제공량',
+            amount: formatServing(sbParts.amount, sbParts.unit),
             kcal: Math.max(0, Math.round(Number(sbProduct.kcal) || 0)),
             carbs: Math.max(0, Math.round((Number(sbProduct.carbs) || 0) * 10) / 10),
             protein: Math.max(0, Math.round((Number(sbProduct.protein) || 0) * 10) / 10),
             fat: Math.max(0, Math.round((Number(sbProduct.fat) || 0) * 10) / 10),
+            _baseAmount: sbParts.amount,
+            _baseUnit: sbParts.unit,
+            _baseKcal: Math.max(0, Math.round(Number(sbProduct.kcal) || 0)),
+            _baseCarb: Math.max(0, Math.round((Number(sbProduct.carbs) || 0) * 10) / 10),
+            _baseProtein: Math.max(0, Math.round((Number(sbProduct.protein) || 0) * 10) / 10),
+            _baseFat: Math.max(0, Math.round((Number(sbProduct.fat) || 0) * 10) / 10),
           };
           const types2 = ensureMealTypes();
           const mealType = types2.includes(sbMealType) ? sbMealType : (types2[0] || '간식');
@@ -5116,18 +5214,34 @@
       openBarcodeScanSheetUI(ctx.itemIdx, ctx.draft, { ...baseOpts, code, autoLookup: true });
     };
     window.__onNativeBarcodeCanceled = () => {
-      // v35: 사용자가 네이티브 스캐너를 뒤로가기/X로 닫음 → 웹 카메라 시트로 폴백하지 않고 식단 화면으로 바로 복귀
-      cancelNativeBarcodeToDiet();
+      // v35: 웹 카메라 시트로 폴백하지 않고 복귀 — v36: 음식 행에서 열었으면 식단 수정/확인 시트를 그대로 유지
+      cancelNativeBarcode();
     };
     window.__onNativeBarcodeFailed = (msg) => {
       const ctx = nativeBarcodeCtx;
       const reason = String(msg == null ? '' : msg);
       // v35: 일부 기기(ML Kit 16.1.0)는 뒤로가기/X 취소를 failure("Failed to scan code.")로 돌려준다 → 웹 카메라 시트 없이 식단으로 복귀
-      if (/cancel|취소|failed to scan code/i.test(reason)) { cancelNativeBarcodeToDiet(); return; }
+      if (/cancel|취소|failed to scan code/i.test(reason)) { cancelNativeBarcode(); return; }
       if (!ctx) return;
       showToast('네이티브 스캐너를 열 수 없어요. 카메라 바코드 스캔으로 전환할게요');
       openBarcodeScanSheetUI(ctx.itemIdx, ctx.draft, { native: false, standalone: !!ctx.standalone });
     };
+  }
+
+  // v36: 음식 행에서 연 네이티브 스캐너를 취소하면 열려 있던 식단 수정/확인 시트로 그대로 복귀(시트 닫지 않음)
+  function cancelNativeBarcode() {
+    const ctx = nativeBarcodeCtx;
+    nativeBarcodeCtx = null;
+    if (typeof activeBarcodeCleanup === 'function') {
+      try { activeBarcodeCleanup(); } catch (e) {}
+    }
+    if (ctx && ctx.draft && !ctx.standalone) {
+      const reviewOpen = !!(document.getElementById('dr-save-meal') || document.getElementById('dr-add-item'));
+      if (reviewOpen) return;
+      openDietReviewSheet(ctx.draft);
+      return;
+    }
+    cancelNativeBarcodeToDiet();
   }
 
   // v35: 네이티브 스캐너 취소 → 바코드 시트/카메라 스트림 정리 후 식단 화면으로 바로 복귀
@@ -5313,7 +5427,10 @@
   }
 
   function openDietReviewSheet(draft) {
-    const isEdit = !!draft.id;
+    const isEdit = draft._editSession !== undefined ? !!draft._editSession : !!draft.id;
+    draft._editSession = isEdit;
+    if (!draft.dateKey) draft.dateKey = dietDate;
+    const editDateKey = draft.dateKey;
     let addingMealType = false;
     let savingFav = false;
     const ensureMealTypes = () => {
@@ -5322,13 +5439,110 @@
       }
       return settings.mealTypes;
     };
+    // v36: 식단 수정에서는 식사 구분별로 편집 드래프트를 따로 보관한다 (구분 전환 시 서로 섞이지 않음)
+    {
+      const initTypes = ensureMealTypes();
+      if (draft.mealType && !initTypes.includes(draft.mealType)) initTypes.push(draft.mealType);
+      if (!draft.mealType && initTypes.length) draft.mealType = initTypes[0];
+      if (isEdit && !draft._slots) {
+        draft._slots = {};
+        draft._slots[draft.mealType] = {
+          id: draft.id || null,
+          dateKey: editDateKey,
+          timeStr: draft.timeStr || '',
+          mealType: draft.mealType,
+          mealName: draft.mealName || '',
+          note: draft.note || '',
+          photo: draft.photo || '',
+          items: draft.items,
+          createdAt: draft.createdAt || null,
+        };
+      }
+    }
+    const captureSlot = () => {
+      if (!isEdit) return;
+      draft._slots = draft._slots || {};
+      draft._slots[draft.mealType] = {
+        id: draft.id || null,
+        dateKey: editDateKey,
+        timeStr: draft.timeStr || '',
+        mealType: draft.mealType,
+        mealName: draft.mealName || '',
+        note: draft.note || '',
+        photo: draft.photo || '',
+        items: draft.items,
+        createdAt: draft.createdAt || null,
+      };
+    };
+    const findSavedSlotEntry = (mealType) => dietLogs.find(m => m && m.dateKey === editDateKey && m.mealType === mealType) || null;
+    const buildSlotFor = (targetType) => {
+      draft._slots = draft._slots || {};
+      let slot = draft._slots[targetType];
+      if (!slot) {
+        const saved = findSavedSlotEntry(targetType);
+        if (saved) {
+          slot = {
+            id: saved.id,
+            dateKey: editDateKey,
+            timeStr: saved.timeStr || draft.timeStr || '',
+            mealType: targetType,
+            mealName: saved.mealName || '',
+            note: saved.note || '',
+            photo: saved.photo || '',
+            items: JSON.parse(JSON.stringify(saved.items || [])),
+            createdAt: saved.createdAt || null,
+          };
+        } else {
+          slot = {
+            id: null,
+            dateKey: editDateKey,
+            timeStr: draft.timeStr || '',
+            mealType: targetType,
+            mealName: '',
+            note: '',
+            photo: '',
+            items: [newBlankDietItem()],
+            createdAt: null,
+          };
+        }
+        draft._slots[targetType] = slot;
+      } else if (!Array.isArray(slot.items) || !slot.items.length) {
+        slot.items = [newBlankDietItem()];
+      }
+      return slot;
+    };
+    const applySlotToDraft = (slot) => {
+      draft.id = slot.id || null;
+      draft.dateKey = editDateKey;
+      draft.timeStr = slot.timeStr || draft.timeStr || '';
+      draft.mealType = slot.mealType;
+      draft.mealName = slot.mealName || '';
+      draft.note = slot.note || '';
+      draft.photo = slot.photo || '';
+      draft.items = slot.items;
+      draft.createdAt = slot.createdAt || null;
+    };
+    const switchSlot = (targetType) => {
+      if (!targetType) return;
+      if (!isEdit) {
+        // v36: 새 식단(분석 결과/직접 입력)은 식사 구분만 바꾸고 입력·스캔한 항목은 그대로 둔다
+        draft.mealType = targetType;
+        return;
+      }
+      if (draft.mealType === targetType) return;
+      captureSlot();
+      applySlotToDraft(buildSlotFor(targetType));
+    };
     const draw = () => {
+      draft.items.forEach(it => ensureItemBase(it));
       const tot = calcMealTotals(draft.items);
       const types = ensureMealTypes();
       if (draft.mealType && !types.includes(draft.mealType)) {
         types.push(draft.mealType);
       }
       if (!draft.mealType && types.length) draft.mealType = types[0];
+      const slotUntouchedBlank = isEdit && !draft.id && !findSavedSlotEntry(draft.mealType) &&
+        draft.items.length === 1 && !(draft.items[0].name || '').trim() && !(Number(draft.items[0].kcal) > 0);
       openSheet(isEdit ? '식단 수정' : '식단 분석 결과 확인', `
         ${draft.photo ? `<img class="meal-photo-preview" src="${draft.photo}" alt="음식 사진">` : ''}
         ${draft.note ? `<div style="font-size:12px;color:var(--quiet);background:var(--sunken);border-radius:10px;padding:8px 10px;margin-bottom:10px;line-height:1.45;">💡 ${esc(draft.note)}</div>` : ''}
@@ -5354,13 +5568,21 @@
           <div style="font-size:13px;font-weight:800;color:#EA580C;" id="dr-total-live">${fmtVol(tot.kcal)} kcal · 탄 ${fmtNum(tot.carbs)} · 단 ${fmtNum(tot.protein)} · 지 ${fmtNum(tot.fat)}</div>
         </div>
         <div id="dr-items-wrap">
+          ${slotUntouchedBlank ? `<div class="dr-empty-slot-hint" id="dr-empty-slot-hint">${esc(draft.mealType)}에 저장된 식단이 없어요. 여기에 새로 입력하거나 다른 식사 구분을 눌러 보세요.</div>` : ''}
           ${draft.items.map((it, i) => `
             <div class="diet-item-card" data-item-idx="${i}">
               <div style="display:flex;gap:6px;align-items:center;">
-                <input type="text" class="input" style="padding:7px 9px;font-size:13.5px;flex:1.2;min-width:0;" data-f="name" data-i="${i}" placeholder="음식명 입력 후 🔍" value="${esc(it.name)}">
+                <input type="text" class="input" style="padding:7px 9px;font-size:13.5px;flex:1;min-width:0;" data-f="name" data-i="${i}" placeholder="음식명 입력 후 🔍" value="${esc(it.name)}">
                 <button type="button" class="dr-search-btn" data-search-item="${i}" aria-label="영양정보 검색" title="공식 영양정보 검색">${glyph('search', 'glyph-sm')}</button>
-                <input type="text" class="input" style="padding:7px 9px;font-size:12.5px;flex:0.8;min-width:0;" data-f="amount" data-i="${i}" placeholder="양 (예: 150g)" value="${esc(it.amount)}">
+                <button type="button" class="dr-search-btn dr-barcode-btn" data-barcode-item="${i}" aria-label="바코드 스캔" title="바코드로 스캔">${glyph('barcode', 'glyph-sm')}</button>
                 ${draft.items.length > 1 ? `<button class="icon-btn fill" style="width:30px;height:30px;flex-shrink:0;" data-del-item="${i}" aria-label="항목 삭제">×</button>` : ''}
+              </div>
+              <div class="dr-serve-row">
+                <input type="number" inputmode="decimal" step="any" min="0" class="input dr-serve-amt" data-f="amount" data-i="${i}" aria-label="음식 용량" placeholder="용량 (예: 100)" value="${esc(String(it._amt === undefined || it._amt === null ? '' : it._amt))}">
+                <select class="select dr-serve-unit" data-f="unit" data-i="${i}" aria-label="용량 단위">
+                  ${SERVING_UNITS.map(u => `<option value="${u}"${u === it._unit ? ' selected' : ''}>${u}</option>`).join('')}
+                </select>
+                <span class="dr-scaled-hint${isScaledItem(it) ? '' : ' hidden'}" data-scaled-hint="${i}">자동 계산</span>
               </div>
               <div class="diet-item-grid">
                 <div><label>kcal</label><input type="number" step="1" data-f="kcal" data-i="${i}" value="${Number(it.kcal) || 0}"></div>
@@ -5373,7 +5595,7 @@
         </div>
         <button class="btn block dr-slim" id="dr-add-item" style="margin-bottom:7px;">+ 음식 항목 추가</button>
         <div style="display:flex;gap:7px;margin-bottom:7px;">
-          ${isEdit ? `<button class="btn danger dr-slim" id="dr-del-meal" style="flex:0 0 88px;">삭제</button>` : ''}
+          ${isEdit && draft.id ? `<button class="btn danger dr-slim" id="dr-del-meal" style="flex:0 0 88px;">삭제</button>` : ''}
           <button class="btn primary block dr-slim" id="dr-save-meal">${isEdit ? '수정 저장' : '식단에 기록하기'}</button>
         </div>
         ${savingFav ? `
@@ -5461,7 +5683,7 @@
           b.addEventListener('contextmenu', (e) => e.preventDefault());
           b.onclick = () => {
             if (suppressClick) { suppressClick = false; return; }
-            draft.mealType = b.dataset.mtype;
+            switchSlot(b.dataset.mtype);
             draw();
           };
           b.addEventListener('touchstart', (e) => {
@@ -5519,8 +5741,8 @@
               settings.mealTypes = arr;
               saveSettings();
             }
-            draft.mealType = val;
             addingMealType = false;
+            switchSlot(val);
             draw();
             showToast(`"${val}" 구분을 추가했어요!`);
           };
@@ -5538,29 +5760,85 @@
           arr.splice(idx, 1);
           settings.mealTypes = arr;
           saveSettings();
-          draft.mealType = arr[Math.max(0, idx - 1)] || arr[0];
+          const nextType = arr[Math.max(0, idx - 1)] || arr[0];
+          if (isEdit && draft._slots) {
+            // v36: 삭제한 식사 구분의 편집 드래프트를 버리고 다음 구분의 저장 식단(또는 빈 상태)을 로드
+            delete draft._slots[target];
+            applySlotToDraft(buildSlotFor(nextType));
+          } else {
+            draft.mealType = nextType;
+          }
           draw();
           showToast(`"${target}" 구분을 삭제했어요`);
         };
         const drName = body.querySelector('#dr-name');
         if (drName) drName.oninput = (e) => { draft.mealName = e.target.value; };
-        body.querySelectorAll('[data-f]').forEach(inp => {
-          const f = inp.dataset.f;
-          if (f !== 'name' && f !== 'amount') {
-            inp.addEventListener('focus', (e) => {
-              if (e.target.value === '0') e.target.value = '';
-            });
-            inp.addEventListener('blur', (e) => {
-              if (e.target.value.trim() === '') e.target.value = '0';
-            });
-          }
+        body.querySelectorAll('[data-f="name"]').forEach(inp => {
           inp.oninput = (e) => {
             const idx = Number(inp.dataset.i);
-            if (f === 'name' || f === 'amount') draft.items[idx][f] = e.target.value;
-            else {
-              draft.items[idx][f] = Math.max(0, Number(e.target.value) || 0);
+            if (draft.items[idx]) draft.items[idx].name = e.target.value;
+            const emptyHint = body.querySelector('#dr-empty-slot-hint');
+            if (emptyHint && e.target.value.trim()) emptyHint.classList.add('hidden');
+          };
+        });
+        // v36: 용량 숫자 입력 → 같은 단위 기준 비율로 kcal·탄·단·지 자동 재계산
+        body.querySelectorAll('[data-f="amount"]').forEach(inp => {
+          inp.oninput = (e) => {
+            const idx = Number(inp.dataset.i);
+            const it = draft.items[idx];
+            if (!it) return;
+            ensureItemParts(it);
+            const raw = e.target.value;
+            it._amt = raw === '' ? '' : Math.max(0, Number(raw));
+            it.amount = formatServing(it._amt, it._unit || 'g');
+            if (scaleItemMacros(it)) {
+              const card = body.querySelector(`.diet-item-card[data-item-idx="${idx}"]`);
+              if (card) {
+                const setVal = (f, v) => { const el = card.querySelector(`[data-f="${f}"]`); if (el) el.value = v; };
+                setVal('kcal', it.kcal);
+                setVal('carbs', it.carbs);
+                setVal('protein', it.protein);
+                setVal('fat', it.fat);
+                const scaledHint = card.querySelector('[data-scaled-hint]');
+                if (scaledHint) scaledHint.classList.toggle('hidden', !isScaledItem(it));
+              }
               refreshTotal();
             }
+          };
+        });
+        // v36: 단위 변경 → 현재 값 기준으로 base 스냅샷 리셋 (g↔개 잘못된 환산 방지)
+        body.querySelectorAll('[data-f="unit"]').forEach(sel => {
+          sel.onchange = (e) => {
+            const idx = Number(sel.dataset.i);
+            const it = draft.items[idx];
+            if (!it) return;
+            ensureItemParts(it);
+            it._unit = SERVING_UNITS.includes(e.target.value) ? e.target.value : 'g';
+            it.amount = formatServing(it._amt, it._unit);
+            setItemBaseToCurrent(it);
+            const scaledHint = body.querySelector(`[data-scaled-hint="${idx}"]`);
+            if (scaledHint) scaledHint.classList.add('hidden');
+          };
+        });
+        // v36: kcal·탄·단·지 직접 수정 → 현재 값을 새 base 스냅샷으로
+        body.querySelectorAll('[data-f="kcal"], [data-f="carbs"], [data-f="protein"], [data-f="fat"]').forEach(inp => {
+          const f = inp.dataset.f;
+          inp.addEventListener('focus', (e) => {
+            if (e.target.value === '0') e.target.value = '';
+          });
+          inp.addEventListener('blur', (e) => {
+            if (e.target.value.trim() === '') e.target.value = '0';
+          });
+          inp.oninput = (e) => {
+            const idx = Number(inp.dataset.i);
+            const it = draft.items[idx];
+            if (!it) return;
+            it[f] = Math.max(0, Number(e.target.value) || 0);
+            ensureItemParts(it);
+            setItemBaseToCurrent(it);
+            const scaledHint = body.querySelector(`[data-scaled-hint="${idx}"]`);
+            if (scaledHint) scaledHint.classList.add('hidden');
+            refreshTotal();
           };
         });
         // ---- Food nutrition search (magnifier button + Enter in 음식명) ----
@@ -5592,20 +5870,28 @@
           const it = draft.items[idx];
           if (!it || !c) return;
           it.name = c.name || it.name;
-          it.amount = c.serving || it.amount || '1인분';
+          const parts = parseServingParts(c.serving || it.amount || '1인분');
+          it._amt = parts.amount;
+          it._unit = parts.unit;
+          it.amount = formatServing(parts.amount, parts.unit);
           it.kcal = Math.max(0, Math.round(Number(c.kcal) || 0));
           it.carbs = Math.max(0, Math.round((Number(c.carbs) || 0) * 10) / 10);
           it.protein = Math.max(0, Math.round((Number(c.protein) || 0) * 10) / 10);
           it.fat = Math.max(0, Math.round((Number(c.fat) || 0) * 10) / 10);
+          // v36: 불러온 제공량·영양값을 자동 계산 기준(base)으로 저장
+          setItemBaseToCurrent(it);
           const card = body.querySelector(`.diet-item-card[data-item-idx="${idx}"]`);
           if (card) {
             const setVal = (f, v) => { const el = card.querySelector(`[data-f="${f}"]`); if (el) el.value = v; };
             setVal('name', it.name);
-            setVal('amount', it.amount);
+            setVal('amount', it._amt);
+            setVal('unit', it._unit);
             setVal('kcal', it.kcal);
             setVal('carbs', it.carbs);
             setVal('protein', it.protein);
             setVal('fat', it.fat);
+            const scaledHint = card.querySelector('[data-scaled-hint]');
+            if (scaledHint) scaledHint.classList.add('hidden');
           }
           refreshTotal();
           removeSearchPanel();
@@ -5748,11 +6034,18 @@
             }
           });
         });
+        // v36: 음식 행별 바코드 버튼 → 그 행만 채우고 다른 행·시트는 유지
+        body.querySelectorAll('[data-barcode-item]').forEach(btn => {
+          btn.onclick = () => {
+            const idx = Number(btn.dataset.barcodeItem);
+            openBarcodeScanSheet(idx, draft, {});
+          };
+        });
         body.querySelectorAll('[data-del-item]').forEach(b => {
           b.onclick = () => { draft.items.splice(Number(b.dataset.delItem), 1); draw(); };
         });
         body.querySelector('#dr-add-item').onclick = () => {
-          draft.items.push({ name: '', amount: '1인분', kcal: 0, carbs: 0, protein: 0, fat: 0 });
+          draft.items.push(newBlankDietItem());
           draw();
         };
         const favBtn = body.querySelector('#dr-save-fav');
@@ -5777,7 +6070,7 @@
               id: uid('dfav_'),
               mealName: name,
               mealType: draft.mealType || '간식',
-              items: JSON.parse(JSON.stringify(cleaned)),
+              items: cleaned.map(itemForSave),
               createdAt: Date.now(),
             });
             savingFav = false;
@@ -5797,11 +6090,11 @@
           showToast('식단 기록을 삭제했어요');
         };
         body.querySelector('#dr-save-meal').onclick = () => {
-          const cleaned = draft.items.filter(it => (it.name || '').trim() || Number(it.kcal) > 0);
+          const cleaned = draft.items.filter(it => (it.name || '').trim() || Number(it.kcal) > 0).map(itemForSave);
           if (!cleaned.length) { showToast('음식 이름이나 칼로리를 입력해 주세요'); return; }
           const entry = {
             id: draft.id || uid('diet_'),
-            dateKey: draft.dateKey || dietDate,
+            dateKey: editDateKey,
             timeStr: draft.timeStr || '12:00',
             mealType: draft.mealType || '점심',
             mealName: (draft.mealName || '').trim() || cleaned.map(x => x.name).filter(Boolean).slice(0, 2).join(', ') || '식단',
@@ -5811,11 +6104,12 @@
             createdAt: draft.createdAt || Date.now(),
           };
           saveDietLog(entry);
+          draft.id = entry.id;
           closeSheet();
           renderApp();
           showToast(isEdit ? '식단을 수정했어요' : '식단을 기록했어요!');
         };
-      }, { key: 'dietreview:' + (draft.id || 'new'), reopen: () => openDietReviewSheet(draft) });
+      }, { key: 'dietreview:' + (isEdit ? 'edit' : 'new'), reopen: () => openDietReviewSheet(draft) });
     };
     draw();
   }
