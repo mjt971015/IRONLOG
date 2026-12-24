@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 25;
-  const APP_VERSION_NAME = '1.1.23';
+  const APP_VERSION_CODE = 26;
+  const APP_VERSION_NAME = '1.1.24';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -4163,7 +4163,13 @@
     let scanTimer = null;
     let closed = false;
     let looking = false;
+    let detector = null;
+    let cameraGen = 0;
+    let lastScannedCode = '';
+    let lastScannedAt = 0;
+    const RESCAN_IGNORE_MS = 2000; // 같은 실패 바코드는 이 시간만 무시(다른 바코드는 즉시 인식)
     const stopCamera = () => {
+      cameraGen++;
       if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
       const v = document.getElementById('bc-video');
       if (v) {
@@ -4188,7 +4194,7 @@
     };
     openSheet('바코드 검색', `
       <div class="bc-video-wrap" id="bc-video-wrap">
-        <video id="bc-video" class="bc-video" playsinline muted autoplay></video>
+        <video id="bc-video" class="bc-video" playsinline muted autoplay poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" controlslist="nodownload noplaybackrate" disablepictureinpicture></video>
         <div class="bc-frame" aria-hidden="true"><span class="bc-guide"></span></div>
         <div class="bc-status" id="bc-status">카메라를 준비하고 있어요…</div>
       </div>
@@ -4199,6 +4205,7 @@
           <button type="button" class="btn primary bc-lookup-btn" id="bc-lookup-btn">조회</button>
         </div>
         <div class="bc-note" id="bc-note">바코드 줄에 카메라를 맞추면 자동으로 인식해요. 카메라를 쓸 수 없을 때는 번호를 직접 입력해 주세요.</div>
+        <button type="button" class="btn primary block bc-rescan-btn" id="bc-rescan-btn" style="display:none;">다시 스캔하기</button>
       </div>
       <div class="bc-results" id="bc-results"></div>
     `, (body) => {
@@ -4208,6 +4215,10 @@
       const lookupBtn = body.querySelector('#bc-lookup-btn');
       const noteEl = body.querySelector('#bc-note');
       const resultsEl = body.querySelector('#bc-results');
+      const rescanBtn = body.querySelector('#bc-rescan-btn');
+      const DEFAULT_NOTE = '바코드 줄에 카메라를 맞추면 자동으로 인식해요. 카메라를 쓸 수 없을 때는 번호를 직접 입력해 주세요.';
+      const showRescan = () => { if (rescanBtn) rescanBtn.style.display = ''; };
+      const hideRescan = () => { if (rescanBtn) rescanBtn.style.display = 'none'; };
       const closeBtn = document.getElementById('sheet-close-btn');
       if (closeBtn) closeBtn.onclick = closeBarcode;
       const bg = document.getElementById('sheet-bg');
@@ -4216,6 +4227,7 @@
       document.addEventListener('keydown', onKey);
 
       const applyCandidate = (c) => {
+        hideRescan();
         const it = draft.items[itemIdx];
         if (!it) return;
         it.name = c.name || it.name || '바코드 식품';
@@ -4245,6 +4257,7 @@
         manualInput.value = code;
         looking = true;
         lookupBtn.disabled = true;
+        hideRescan();
         resultsEl.innerHTML = '';
         noteEl.className = 'bc-note';
         noteEl.innerHTML = `<span class="dr-search-spinner" style="display:inline-block;vertical-align:-2px;margin-right:6px;"></span>바코드(${esc(code)}) 정보를 찾고 있어요…`;
@@ -4270,9 +4283,26 @@
         }
         noteEl.className = 'bc-note err';
         noteEl.textContent = out.note || `바코드(${code}) 정보를 찾지 못했어요. 제품명으로 직접 검색해 주세요`;
+        lastScannedCode = code;
+        lastScannedAt = Date.now();
+        showRescan();
       };
 
       lookupBtn.onclick = () => runLookup();
+      if (rescanBtn) rescanBtn.onclick = () => {
+        hideRescan();
+        noteEl.className = 'bc-note';
+        noteEl.textContent = DEFAULT_NOTE;
+        manualInput.value = '';
+        resultsEl.innerHTML = '';
+        looking = false;
+        lookupBtn.disabled = false;
+        // 실패한 같은 바코드는 2초만 무시하고, 새/고친 바코드는 바로 인식되게 재시작
+        if (lastScannedCode) lastScannedAt = Date.now();
+        wrapEl.classList.remove('off');
+        statusEl.textContent = '카메라를 준비하고 있어요…';
+        startCamera();
+      };
       manualInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); runLookup(); }
       });
@@ -4283,32 +4313,59 @@
 
       // 실시간 카메라 스캐너 (BarcodeDetector + getUserMedia)
       const startCamera = async () => {
+        if (closed) return;
         const video = body.querySelector('#bc-video');
+        stopCamera();
+        const gen = cameraGen;
+        if (!video) return;
+        // WebView 기본 재생 아이콘(큰 회색 ▶) 방지: controls 없이 poster/속성 고정
+        video.controls = false;
+        video.removeAttribute('controls');
+        video.muted = true;
+        video.defaultMuted = true;
+        video.playsInline = true;
+        video.setAttribute('playsinline', '');
+        video.setAttribute('webkit-playsinline', '');
+        video.autoplay = true;
+        video.disablePictureInPicture = true;
+        video.setAttribute('disablepictureinpicture', '');
+        video.setAttribute('controlslist', 'nodownload noplaybackrate');
+        video.setAttribute('poster', 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
         if (typeof window.BarcodeDetector === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           wrapEl.classList.add('off');
           statusEl.textContent = '이 기기에서는 카메라 바코드 인식이 지원되지 않아요. 아래에 바코드 번호를 직접 입력해 주세요.';
           return;
         }
-        let detector = null;
-        try {
-          const want = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
-          let formats = want;
-          if (typeof window.BarcodeDetector.getSupportedFormats === 'function') {
-            const supported = await window.BarcodeDetector.getSupportedFormats();
-            formats = want.filter(f => supported.includes(f));
+        if (!detector) {
+          try {
+            const want = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
+            let formats = want;
+            if (typeof window.BarcodeDetector.getSupportedFormats === 'function') {
+              const supported = await window.BarcodeDetector.getSupportedFormats();
+              formats = want.filter(f => supported.includes(f));
+            }
+            if (!formats.length) throw new Error('unsupported');
+            detector = new window.BarcodeDetector({ formats });
+          } catch (err) {
+            if (gen !== cameraGen || closed) return;
+            wrapEl.classList.add('off');
+            statusEl.textContent = '이 기기에서는 카메라 바코드 인식이 지원되지 않아요. 아래에 바코드 번호를 직접 입력해 주세요.';
+            return;
           }
-          if (!formats.length) throw new Error('unsupported');
-          detector = new window.BarcodeDetector({ formats });
-        } catch (err) {
-          wrapEl.classList.add('off');
-          statusEl.textContent = '이 기기에서는 카메라 바코드 인식이 지원되지 않아요. 아래에 바코드 번호를 직접 입력해 주세요.';
-          return;
         }
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-          if (closed) { stopCamera(); return; }
+          const nextStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+          if (closed || gen !== cameraGen) {
+            try { nextStream.getTracks().forEach(t => { try { t.stop(); } catch {} }); } catch {}
+            return;
+          }
+          stream = nextStream;
           video.srcObject = stream;
+          video.muted = true;
+          video.playsInline = true;
+          video.autoplay = true;
           try { await video.play(); } catch {}
+          if (closed || gen !== cameraGen) return;
           statusEl.textContent = '바코드를 사각형 안에 맞춰 주세요';
           scanTimer = setInterval(async () => {
             if (closed || looking || !video || video.readyState < 2) return;
@@ -4317,6 +4374,10 @@
               if (codes && codes.length) {
                 const val = String(codes[0].rawValue || '').replace(/\D/g, '');
                 if (val.length >= 6) {
+                  const now = Date.now();
+                  if (val === lastScannedCode && now - lastScannedAt < RESCAN_IGNORE_MS) return;
+                  lastScannedCode = val;
+                  lastScannedAt = now;
                   if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
                   try { if (navigator.vibrate) navigator.vibrate(30); } catch {}
                   manualInput.value = val;
@@ -4326,6 +4387,7 @@
             } catch (err) { /* 프레임 감지 실패는 무시하고 다음 프레임에서 재시도 */ }
           }, 280);
         } catch (err) {
+          if (closed || gen !== cameraGen) return;
           wrapEl.classList.add('off');
           statusEl.textContent = '카메라를 열 수 없어요. 권한을 허용했는지 확인하거나 아래에 번호를 직접 입력해 주세요.';
         }

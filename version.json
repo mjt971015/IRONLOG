@@ -1,6 +1,6 @@
 {
-  "versionCode": 25,
-  "versionName": "1.1.23",
+  "versionCode": 26,
+  "versionName": "1.1.24",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "식단 달력 년도·월 선택 드롭다운(라디오 팝업) 추가, 음식 바코드 검색 추가, 식단 메인 카드 다크 포레스트 그린 테마, 식단 확인 시트 하단 버튼 크기 슬림화, Gemini 무료 백업 모델 5종·재시도 강화"
+  "notes": "바코드 미검색 시 다시 스캔하기 버튼 추가, WebView 기본 재생 아이콘 제거"
 }
