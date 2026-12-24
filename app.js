@@ -4063,14 +4063,20 @@
       }
       return 0;
     };
+    const energyKcal = (kcalKeys, kjKeys) => {
+      const v = num(...kcalKeys);
+      if (v > 0) return v;
+      const kj = num(...kjKeys);
+      return kj > 0 ? kj / 4.184 : 0;
+    };
     const sv = {
-      kcal: num('energy-kcal_serving', 'energy_kcal_serving'),
+      kcal: energyKcal(['energy-kcal_serving', 'energy_kcal_serving'], ['energy-kj_serving', 'energy_serving']),
       carbs: num('carbohydrates_serving'),
       protein: num('proteins_serving'),
       fat: num('fat_serving'),
     };
     const pv = {
-      kcal: num('energy-kcal_100g', 'energy-kcal', 'energy_kcal_100g'),
+      kcal: energyKcal(['energy-kcal_100g', 'energy-kcal', 'energy_kcal_100g'], ['energy-kj_100g', 'energy_100g', 'energy']),
       carbs: num('carbohydrates_100g', 'carbohydrates'),
       protein: num('proteins_100g', 'proteins'),
       fat: num('fat_100g', 'fat'),
@@ -4080,8 +4086,9 @@
     if (!(v.kcal > 0 || v.carbs > 0 || v.protein > 0 || v.fat > 0)) return null;
     const name = String(p.product_name_ko || p.product_name || p.generic_name || '').trim() || `바코드 ${code}`;
     const brand = String(p.brands || '').split(',').map(s => s.trim()).filter(Boolean)[0] || '';
-    const servingSize = String(p.serving_size || p.quantity || '').trim();
-    const serving = servingSize || (hasServing ? '1회 제공량' : '100g당');
+    const servingSize = String(p.serving_size || '').trim();
+    // 영양값이 100g 기준일 때는 용량(quantity)을 1회 양처럼 붙이지 않는다
+    const serving = hasServing ? (servingSize || '1회 제공량') : '100g당';
     const r1 = x => Math.max(0, Math.round(x * 10) / 10);
     return {
       name,
@@ -4100,11 +4107,13 @@
       return { results: [], note: '바코드 번호를 정확히 입력해 주세요 (숫자 8~14자리)' };
     }
     // 1) Open Food Facts v2 (무료, API 키 불필요)
-    const fetchProduct = async () => {
+    //    본 서버(.org)가 과부하/차단으로 응답하지 않으면 미러(.net)까지 시도
+    const OFF_HOSTS = ['https://world.openfoodfacts.org', 'https://world.openfoodfacts.net'];
+    const fetchProduct = async (host) => {
       const fields = 'product_name_ko,product_name,generic_name,brands,serving_size,quantity,nutriments';
-      const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(clean)}.json?fields=${fields}`;
+      const url = `${host}/api/v2/product/${encodeURIComponent(clean)}.json?fields=${fields}`;
       const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 8000) : null;
+      const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 6000) : null;
       try {
         const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: ctrl ? ctrl.signal : undefined });
         if (!res.ok) {
@@ -4117,23 +4126,26 @@
         if (timer) clearTimeout(timer);
       }
     };
-    try {
-      let data;
+    for (const host of OFF_HOSTS) {
       try {
-        data = await fetchProduct();
-      } catch (err) {
-        if (err && (err.status === 429 || err.status === 503)) {
-          await new Promise(r => setTimeout(r, 500));
-          data = await fetchProduct();
-        } else {
-          throw err;
+        let data;
+        try {
+          data = await fetchProduct(host);
+        } catch (err) {
+          if (err && (err.status === 429 || err.status === 503)) {
+            await new Promise(r => setTimeout(r, 400));
+            data = await fetchProduct(host);
+          } else {
+            throw err;
+          }
         }
-      }
-      if (data && Number(data.status) === 1 && data.product) {
-        const c = parseBarcodeProduct(clean, data.product);
-        if (c) return { results: [c], source: 'off' };
-      }
-    } catch (err) { /* 네트워크/오류 → 아래 Gemini 폴백으로 */ }
+        if (data && Number(data.status) === 1 && data.product) {
+          const c = parseBarcodeProduct(clean, data.product);
+          if (c) return { results: [c], source: 'off' };
+          break; // 제품은 있지만 영양성분이 비어 있음 → Gemini 폴백
+        }
+      } catch (err) { /* 네트워크/오류 → 다음 서버 시도 */ }
+    }
     // 2) Gemini 폴백 (API 키가 저장돼 있을 때만)
     if ((settings.geminiKey || '').trim()) {
       try {
@@ -4530,10 +4542,10 @@
             </div>
           `).join('')}
         </div>
-        <button class="btn block" id="dr-add-item" style="margin-bottom:10px;">+ 음식 항목 추가</button>
-        <div style="display:flex;gap:8px;margin-bottom:10px;">
-          ${isEdit ? `<button class="btn danger" id="dr-del-meal" style="flex:0 0 88px;">삭제</button>` : ''}
-          <button class="btn primary block" id="dr-save-meal">${isEdit ? '수정 저장' : '식단에 기록하기'}</button>
+        <button class="btn block dr-slim" id="dr-add-item" style="margin-bottom:7px;">+ 음식 항목 추가</button>
+        <div style="display:flex;gap:7px;margin-bottom:7px;">
+          ${isEdit ? `<button class="btn danger dr-slim" id="dr-del-meal" style="flex:0 0 88px;">삭제</button>` : ''}
+          <button class="btn primary block dr-slim" id="dr-save-meal">${isEdit ? '수정 저장' : '식단에 기록하기'}</button>
         </div>
         ${savingFav ? `
           <div style="background:var(--sunken);border-radius:12px;padding:10px;margin-bottom:10px;">
@@ -4544,8 +4556,8 @@
               <button class="btn accent block" id="dr-fav-confirm">저장</button>
             </div>
           </div>
-        ` : `<button class="btn accent block" id="dr-save-fav">자주 먹는 식단에 저장</button>`}
-        <button class="btn danger block" id="dr-del-mtype" style="margin-top:8px;">선택한 식사 구분 삭제 (${esc(draft.mealType || '')})</button>
+        ` : `<button class="btn accent block dr-slim" id="dr-save-fav">자주 먹는 식단에 저장</button>`}
+        <button class="btn danger block dr-slim" id="dr-del-mtype" style="margin-top:7px;">선택한 식사 구분 삭제 (${esc(draft.mealType || '')})</button>
       `, (body) => {
         const refreshTotal = () => {
           const t = calcMealTotals(draft.items);
