@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 44;
-  const APP_VERSION_NAME = '1.1.42';
+  const APP_VERSION_CODE = 45;
+  const APP_VERSION_NAME = '1.1.43';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -805,12 +805,19 @@
     return streak;
   }
 
-  // ---- v44: 세트 증량 (완료한 세트 무게 × (1 + %)) ----
+  // ---- v44: 세트 증량 (완료한 세트 무게 × (1 + %)) · v45: 증량 없음(0%)이면 직전 수행 무게 그대로 복사 ----
   function calcIncreasedWeight(baseKg, pct) {
     const b = Number(baseKg) || 0;
     const p = Number(pct) || 0;
     if (!(b > 0) || !(p > 0)) return 0;
     return Math.round((b * (1 + p / 100)) * 2) / 2; // 0.5kg 단위 반올림
+  }
+  // v45: 증량 %(0 = 없음)에 따른 다음 세트 목표 무게 — 없음이면 직전 무게 그대로
+  function calcIncTargetWeight(baseKg, pct) {
+    const b = Number(baseKg) || 0;
+    if (!(b > 0)) return 0;
+    const p = Number(pct) || 0;
+    return p > 0 ? calcIncreasedWeight(b, p) : b;
   }
   function getIncPct(item) {
     const v = Number(item && item.incPct);
@@ -825,36 +832,48 @@
   function formatWeightNumber(v) {
     return String(Math.round(v * 10) / 10);
   }
-  // 증량 % 설정/변경 직후: 마지막으로 무게가 입력된 세트(완료 세트 우선) 바로 아래의 빈 세트를 채운다.
+  // v45: 자동 입력 기준 세트 — 마지막 완료 세트(무게>0) 우선, 없으면 마지막 입력 세트(무게>0)
+  function findIncAnchor(sets, maxIdx) {
+    const list = sets || [];
+    const limit = Math.min(typeof maxIdx === 'number' ? maxIdx : list.length - 1, list.length - 1);
+    for (let i = limit; i >= 0; i--) {
+      if (list[i] && list[i].done && Number(list[i].w) > 0) return { idx: i, set: list[i] };
+    }
+    for (let i = limit; i >= 0; i--) {
+      if (list[i] && Number(list[i].w) > 0) return { idx: i, set: list[i] };
+    }
+    return null;
+  }
+  // 증량 % 설정/변경 직후: 기준 세트 바로 아래의 빈/0 세트와 autoW(자동 입력) 세트를 목표 무게로 채운다.
+  // v45: 증량 없음(incPct=0)이어도 직전 수행 무게를 그대로 복사. 직접 입력한 값은 절대 덮어쓰지 않는다.
   function applyIncAutoFill(item) {
     const pct = getIncPct(item);
-    if (!(pct > 0)) return false;
     const meta = getEx(item.id) || { mode: 'wr' };
     if (meta.mode === 'time' || meta.mode === 'cardio') return false;
     const sets = item.sets || [];
-    let anchor = -1;
-    for (let i = sets.length - 1; i >= 0; i--) {
-      if (sets[i].done && Number(sets[i].w) > 0) { anchor = i; break; }
-    }
-    if (anchor < 0) {
-      for (let i = sets.length - 1; i >= 0; i--) {
-        if (Number(sets[i].w) > 0) { anchor = i; break; }
-      }
-    }
-    if (anchor < 0) return false;
-    const next = sets[anchor + 1];
-    if (!next || next.done) return false;
-    if (isFilledSetValue(next.w) && !next.autoW) return false;
-    const v = calcIncreasedWeight(sets[anchor].w, pct);
+    const anchor = findIncAnchor(sets, sets.length - 1);
+    if (!anchor) return false;
+    const v = calcIncTargetWeight(anchor.set.w, pct);
     if (!(v > 0)) return false;
-    next.w = formatWeightNumber(v);
-    next.autoW = true;
-    return true;
+    const nextVal = formatWeightNumber(v);
+    let changed = false;
+    for (let i = anchor.idx + 1; i < sets.length; i++) {
+      const s = sets[i];
+      if (!s || s.done) break;
+      const wasAuto = !!s.autoW;
+      const wasEmpty = !isFilledSetValue(s.w);
+      if (!wasAuto && !wasEmpty) break; // 직접 입력한 값은 보존
+      // 바로 다음 세트는 빈/0이어도 채우고, 그 이후에는 autoW(자동 입력) 세트만 따라 갱신
+      if (i > anchor.idx + 1 && !wasAuto) break;
+      if (s.w !== nextVal || !s.autoW) changed = true;
+      s.w = nextVal;
+      s.autoW = true;
+    }
+    return changed;
   }
-  // 세트 완료(✓) 직후: 바로 다음 미완료·빈 세트에 방금 완료한 무게 × (1 + %) 자동 입력
+  // 세트 완료(✓) 직후: 바로 다음 미완료·빈 세트에 방금 완료한 무게를 자동 입력 (증량 % 또는 그대로)
   function applyIncFromCompletedSet(item, sIdx) {
     const pct = getIncPct(item);
-    if (!(pct > 0)) return false;
     const meta = getEx(item.id) || { mode: 'wr' };
     if (meta.mode === 'time' || meta.mode === 'cardio') return false;
     const sets = item.sets || [];
@@ -863,7 +882,7 @@
     const next = sets[sIdx + 1];
     if (!next || next.done) return false;
     if (isFilledSetValue(next.w) && !next.autoW) return false; // 직접 입력한 값은 덮어쓰지 않음
-    const v = calcIncreasedWeight(s.w, pct);
+    const v = calcIncTargetWeight(s.w, pct);
     if (!(v > 0)) return false;
     next.w = formatWeightNumber(v);
     next.autoW = true;
@@ -901,6 +920,25 @@
   // window.IronlogNative가 없는 웹/iOS에서는 아무 것도 하지 않는다.
   let nativeNotifRestActive = false;
   let nativeNotifDebounce = null;
+  // v45: 지금 진행 중인 종목명 — 완료하지 않은 세트가 있는 첫 종목, 모두 완료했으면 마지막 완료 종목
+  function getActiveExerciseName() {
+    const exs = (activeWorkout && activeWorkout.exercises) || [];
+    if (!exs.length) return '';
+    let target = null;
+    for (let i = 0; i < exs.length; i++) {
+      const sets = exs[i].sets || [];
+      if (sets.some(s => !s.done)) { target = exs[i]; break; }
+    }
+    if (!target) {
+      for (let i = exs.length - 1; i >= 0 && !target; i--) {
+        const sets = exs[i].sets || [];
+        if (sets.some(s => s.done)) target = exs[i];
+      }
+    }
+    if (!target) target = exs[exs.length - 1];
+    const meta = getEx(target.id);
+    return (meta && meta.ko) ? meta.ko : '';
+  }
   function syncNativeWorkoutNotification() {
     try {
       const N = window.IronlogNative;
@@ -911,15 +949,16 @@
         return;
       }
       const title = activeWorkout.name || getTimeOfDayWorkoutName() || 'IRONLOG';
-      const { setsDone, vol } = calcActiveSummary();
-      const unit = settings.unit || 'kg';
-      const body = `${setsDone}세트 · ${fmtVol(vol)}${unit}`;
+      const { setsDone } = calcActiveSummary();
+      // v45: 상단 알림 문구 간결화 — 종료 예정 시각(~HH:MM:SS)·누적 볼륨(kg) 제거.
+      // 경과/남은 시간은 네이티브 chronometer가 실시간 표시하므로 body에는 종목명·세트 수만 둔다.
+      const activeExName = getActiveExerciseName();
+      const body = activeExName ? `${activeExName} · ${setsDone}세트` : `운동 중 · ${setsDone}세트`;
       if (restState && restState.endAt > Date.now()) {
         nativeNotifRestActive = true;
         if (typeof N.startRest === 'function') {
-          const left = Math.max(0, Math.ceil((restState.endAt - Date.now()) / 1000));
           const exLabel = restState.exName ? ` · ${restState.exName}` : '';
-          const restBody = `휴식 ${fmtDuration(left)} 남음 (~${fmtClockTime(restState.endAt)})${exLabel} · ${body}`;
+          const restBody = `휴식${exLabel} · ${setsDone}세트`;
           N.startRest(title, restState.endAt, restBody);
         }
         return;
@@ -960,21 +999,22 @@
       }
       if (Notification.permission !== 'granted') return;
       const reg = await navigator.serviceWorker.ready;
-      const { setsDone, vol, elapsedSec } = calcActiveSummary();
+      const { setsDone } = calcActiveSummary();
       const alertMode = !!(opts && opts.alert);
-      const startHHMM = fmtClockTime(activeWorkout.startedAt).slice(0, 5);
       const hasExercises = (activeWorkout.exercises || []).length > 0;
+      const activeExName = getActiveExerciseName();
       let title = activeWorkout.name || getTimeOfDayWorkoutName();
+      // v45: 웹 알림도 종료 예정 시각(~HH:MM:SS)·누적 볼륨(kg)·시작 시각 제거하고 간결하게
       let body = hasExercises
-        ? `진행 중 (${fmtDuration(elapsedSec)}) · 완료 ${setsDone}세트 · ${fmtVol(vol)}${settings.unit} · 시작 ${startHHMM}`
-        : `아직 추가된 운동이 없습니다 · 시작 ${startHHMM}`;
+        ? `${activeExName ? activeExName + ' · ' : '운동 중 · '}${setsDone}세트`
+        : '아직 추가된 운동이 없습니다';
       if (opts && opts.restFinished) {
         title = `휴식 종료! · ${activeWorkout.name || getTimeOfDayWorkoutName()}`;
-        body = `다음 세트를 시작해 보세요 · 완료 ${setsDone}세트 · ${fmtVol(vol)}${settings.unit}`;
+        body = `다음 세트를 시작해 보세요 · 완료 ${setsDone}세트`;
       } else if (restState) {
         const left = Math.max(0, Math.ceil((restState.endAt - Date.now()) / 1000));
         const exLabel = restState.exName ? ` · ${restState.exName}` : '';
-        body = `휴식 ${fmtDuration(left)} 남음 (~${fmtClockTime(restState.endAt)})${exLabel} · ${setsDone}세트`;
+        body = `휴식 ${fmtDuration(left)}${exLabel} · ${setsDone}세트`;
       }
       await reg.showNotification(title, {
         tag: 'ironlog-active',
@@ -1568,6 +1608,7 @@
           openSheet(`${meta.ko} · 증량`, `
             <div style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin-bottom:12px;">
               세트를 완료하면 그 무게에서 설정한 %만큼 늘린 무게를 다음 세트에 자동으로 넣어요.<br>
+              <b>없음</b>이면 직전에 수행한 무게를 그대로 다음 세트에 넣어요.<br>
               (0.5kg 단위 반올림 · 예: 60kg +10% → 66kg)
             </div>
             <div class="ex-inc-grid">
@@ -1580,7 +1621,8 @@
           `, (sBody) => {
             const applyIncPct = (pctVal, toastMsg) => {
               item.incPct = pctVal > 0 ? pctVal : 0;
-              if (item.incPct > 0) applyIncAutoFill(item);
+              // v45: +N% ↔ 없음 전환 시 autoW로 채워진 값·빈/0 다음 세트를 즉시 재계산 (없음 = 직전 무게 그대로)
+              applyIncAutoFill(item);
               saveActive();
               closeSheet();
               renderLogger();
@@ -1636,22 +1678,16 @@
       card.querySelector('[data-act="add-set"]').onclick = () => {
         const last = item.sets[item.sets.length - 1];
         const nextSet = { type: 'N', w: last ? last.w : '', r: last ? last.r : '', done: false };
+        if (last && last.autoW && !last.done) nextSet.autoW = true; // v45: 자동 채움 값 성격 유지
         item.sets.push(nextSet);
-        // v44: 증량 설정 시 새로 추가하는 세트에 마지막 완료 세트 무게 × (1 + %) 자동 입력
+        // v45: 증량 설정(없음=그대로 복사 포함) 시 새로 추가하는 세트에 직전 수행 무게 기준 목표 무게 자동 입력
         const addPct = getIncPct(item);
         const addMeta = getEx(item.id) || { mode: 'wr' };
-        if (addPct > 0 && addMeta.mode !== 'time' && addMeta.mode !== 'cardio' && ((last && last.done) || !isFilledSetValue(nextSet.w))) {
-          let anchorSet = null;
-          for (let i = item.sets.length - 2; i >= 0; i--) {
-            if (item.sets[i].done && Number(item.sets[i].w) > 0) { anchorSet = item.sets[i]; break; }
-          }
-          if (!anchorSet) {
-            for (let i = item.sets.length - 2; i >= 0; i--) {
-              if (Number(item.sets[i].w) > 0) { anchorSet = item.sets[i]; break; }
-            }
-          }
-          if (anchorSet) {
-            const incW = calcIncreasedWeight(anchorSet.w, addPct);
+        if (addMeta.mode !== 'time' && addMeta.mode !== 'cardio') {
+          const anchor = findIncAnchor(item.sets, item.sets.length - 2);
+          const canAuto = (last && last.done) || !isFilledSetValue(nextSet.w) || nextSet.autoW;
+          if (anchor && canAuto) {
+            const incW = calcIncTargetWeight(anchor.set.w, addPct);
             if (incW > 0) { nextSet.w = formatWeightNumber(incW); nextSet.autoW = true; }
           }
         }
@@ -4502,13 +4538,13 @@
     }), { kcal: 0, carbs: 0, protein: 0, fat: 0 });
   }
   // ---- v36: 식단 용량(숫자·단위) 분리 + 비율 자동 계산 헬퍼 ----
-  const SERVING_UNITS = ['g', 'ml', '개', '인분', '공기', '스푼', '컵', '팩'];
+  const SERVING_UNITS = ['g', 'ml', '개', '인분', '공기', '스푼', '컵', '팩', '잔', '병'];
   function round1(n) { return Math.round((Number(n) || 0) * 10 + 1e-9) / 10; }
   function parseServingParts(servingStr) {
     const raw = String(servingStr == null ? '' : servingStr).trim().replace(/,/g, '.');
     if (!raw) return { amount: 100, unit: 'g' };
     // "100g당", "30g", "2개", "200ml", "1공기 (210g)", "15cm 1개 (220g)" → 첫 번째 숫자+단위 조합
-    const numUnit = raw.match(/(\d+(?:\.\d+)?)\s*(ml|g|개|인분|공기|스푼|컵|팩)(?![a-zA-Z])/i);
+    const numUnit = raw.match(/(\d+(?:\.\d+)?)\s*(ml|g|개|인분|공기|스푼|컵|팩|잔|병)(?![a-zA-Z])/i);
     if (numUnit) {
       const amount = Number(numUnit[1]);
       let unit = numUnit[2];
@@ -4530,6 +4566,166 @@
     const a = Number(amount);
     if (!Number.isFinite(a)) return '';
     return `${Math.round(a * 100) / 100}${u}`;
+  }
+  // v45: 영양성분이 100g(또는 100ml) 기준인지 판별 — "100g당" 이면 true
+  function isPer100Serving(serving) {
+    const s = String(serving == null ? '' : serving).trim();
+    if (!s) return false;
+    const p = parseServingParts(s);
+    return p.unit === 'g' && Math.abs(p.amount - 100) < 0.001;
+  }
+  // ---- v45: 100g 기준 영양성분 → 음식 성격에 맞는 실생활 1회 제공 단위(1개·1인분·1잔·1병·1팩) 자동 환산 ----
+  // [정규식(소문자·공백 정리), 단위, 1회 중량(g 또는 ml)]
+  const SMART_SERVING_RULES = [
+    // 1개
+    [/와퍼/, '개', 278],
+    [/빅맥|버거|햄버거/, '개', 200],
+    [/샌드위치|서브웨이|클럽샌드/, '개', 220],
+    [/삼각김밥/, '개', 110],
+    [/핫도그/, '개', 120],
+    [/도넛/, '개', 60],
+    [/베이글/, '개', 100],
+    [/머핀/, '개', 60],
+    [/크로아상|크루아상/, '개', 50],
+    [/모닝빵/, '개', 40],
+    [/식빵/, '개', 60],
+    [/계란|달걀/, '개', 55],
+    [/바나나/, '개', 110],
+    [/사과/, '개', 200],
+    [/귤|감귤|한라봉|천혜향/, '개', 80],
+    [/토스트/, '개', 150],
+    [/만두/, '개', 35],
+    [/타코|브리또|부리또/, '개', 200],
+    // 1인분
+    [/김밥/, '인분', 230],
+    [/파스타|스파게티|알리오올리오|까르보나라|라자냐|마카로니/, '인분', 300],
+    [/탕수육/, '인분', 200],
+    [/국밥|찌개|해장국|떡국|미역국|곰탕|설렁탕|삼계탕|감자탕|탕$|탕(?=[^수])/, '인분', 400],
+    [/비빔밥|덮밥|볶음밥|오므라이스|카레라이스|카레밥|필라프|초밥|돈부리|규동/, '인분', 350],
+    [/라면|우동|국수|냉면|짜장면|짬뽕|칼국수|쌀국수|소바|쫄면|당면/, '인분', 300],
+    [/도시락/, '인분', 380],
+    [/샐러드/, '인분', 220],
+    [/돈가스|돈까스|함박스테이크|함박/, '인분', 200],
+    [/피자/, '인분', 180],
+    [/떡볶이/, '인분', 250],
+    [/제육|불고기/, '인분', 200],
+    [/치킨|후라이드|닭강정|닭발/, '인분', 300],
+    [/스테이크/, '인분', 200],
+    // 1잔
+    [/아메리카노/, '잔', 355, 'ml'],
+    [/라떼|카푸치노|카페모카|밀크티/, '잔', 300, 'ml'],
+    [/커피|에스프레소/, '잔', 250, 'ml'],
+    [/에이드|주스|스무디|쉐이크|슬러시|식혜/, '잔', 300, 'ml'],
+    [/프로틴\s?(음료|쉐이크|드링크)|단백질\s?(음료|쉐이크|드링크)/, '잔', 250, 'ml'],
+    [/우유/, '잔', 200, 'ml'],
+    // 1병
+    [/소주/, '병', 360, 'ml'],
+    [/맥주/, '병', 500, 'ml'],
+    [/막걸리/, '병', 750, 'ml'],
+    [/와인/, '잔', 150, 'ml'],
+    // 1팩
+    [/두유/, '팩', 190, 'ml'],
+  ];
+  // 원재료·벌크·과자·정확한 중량 계량 식품은 100g 유지
+  const SMART_KEEP100_RULES = [
+    /닭가슴살|닭가슴/,
+    /오트밀|귀리|씨리얼|시리얼|콘플레이크/,
+    /포카칩|스낵|과자|칩$/,
+    /견과|아몬드|호두|땅콩|캐슈|피스타치오/,
+    /소스|드레싱|케첩|마요네즈|잼|시럽|설탕|소금/,
+    /파우더|분말|웨이|보충제|프로틴(?!\s?(음료|쉐이크|드링크))/,
+    /쌀밥|현미밥|잡곡밥|(^|\s)쌀$|현미$|백미$|찹쌀$|멥쌀$|잡곡$/,
+    /기름|버터|올리브유/,
+    /^물$/,
+  ];
+  /**
+   * v45: 100g 기준 영양성분을 음식 성격에 맞는 1회 단위로 환산한다.
+   * @param {string} name 음식/제품명
+   * @param {{kcal:number,carbs:number,protein:number,fat:number}} per100Nutrition 100g당 영양성분
+   * @param {string} [explicitServing] 제품/DB에 명시된 제공량 문자열 (예: "1개 (220g)", "250ml")
+   * @returns {{amount:number,unit:string,servingG:number,servingText:string,kcal:number,carbs:number,protein:number,fat:number}|null} 100g 유지면 null
+   */
+  function smartServingFromNutrition(name, per100Nutrition, explicitServing) {
+    const rawName = String(name == null ? '' : name).trim();
+    const nm = rawName.toLowerCase().replace(/\s+/g, ' ');
+    const p = per100Nutrition || {};
+    const kcal100 = Math.max(0, Number(p.kcal) || 0);
+    const carb100 = Math.max(0, Number(p.carbs) || 0);
+    const prot100 = Math.max(0, Number(p.protein) || 0);
+    const fat100 = Math.max(0, Number(p.fat) || 0);
+    if (!(kcal100 > 0 || carb100 > 0 || prot100 > 0 || fat100 > 0)) return null;
+    const findCat = () => {
+      for (let i = 0; i < SMART_SERVING_RULES.length; i++) {
+        const r = SMART_SERVING_RULES[i];
+        if (r[0].test(nm)) return { unit: r[1], g: r[2], metric: r[3] || 'g' };
+      }
+      return null;
+    };
+    const metricOf = (text) => /(ml|㎖)/i.test(String(text || '')) ? 'ml' : 'g';
+    const weightOf = (text) => {
+      const m = String(text || '').replace(/,/g, '.').match(/(\d+(?:\.\d+)?)\s*(g|ml|㎖)(?![a-zA-Z])/i);
+      if (!m) return 0;
+      const v = Number(m[1]);
+      return Number.isFinite(v) && v >= 5 && v <= 2000 ? v : 0;
+    };
+    const unitOf = (text) => {
+      const str = String(text || '');
+      const m = str.match(/(\d+(?:\.\d+)?)\s*(개|인분|잔|병|팩|공기|스푼|컵)(?![a-zA-Z])/);
+      if (m && Number(m[1]) > 0) return m[2];
+      if (/1\s*(?:회|인분)|한\s*(?:회|인분)/.test(str)) return '인분';
+      return '';
+    };
+    const cat = findCat();
+    let servingG = 0;
+    let unit = '';
+    let metric = '';
+
+    // 1순위: 제품명·DB 제공량에 명시된 1개·1회 중량
+    const expStr = String(explicitServing == null ? '' : explicitServing).trim();
+    if (expStr && !isPer100Serving(expStr)) {
+      const w = weightOf(expStr);
+      const u = unitOf(expStr);
+      if (w > 0 || u) {
+        servingG = w > 0 ? w : (cat ? cat.g : 0);
+        unit = u || (cat ? cat.unit : (w > 0 ? '인분' : '개'));
+        metric = metricOf(expStr);
+      }
+    }
+    if (!(servingG > 0) && !unit) {
+      const nw = weightOf(rawName);
+      const nu = unitOf(rawName);
+      if (nw > 0 || nu) {
+        servingG = nw > 0 ? nw : (cat ? cat.g : 0);
+        unit = nu || (cat ? cat.unit : (nw > 0 ? '인분' : '개'));
+        metric = metricOf(rawName);
+      }
+    }
+    // 2순위: 명시 중량이 없으면 한국 표준 1회 중량 규칙 (원재료·벌크·과자는 100g 유지)
+    if (!(servingG > 0)) {
+      if (SMART_KEEP100_RULES.some(re => re.test(nm))) return null;
+      if (!cat) return null;
+      servingG = cat.g;
+      unit = unit || cat.unit;
+      metric = cat.metric;
+    } else if (!unit) {
+      unit = cat ? cat.unit : '인분';
+    }
+    if (!metric) metric = (cat && cat.metric) || 'g';
+    if (metric === 'ml' && cat && cat.metric !== 'ml' && weightOf(expStr) > 0 && !/(ml|㎖)/i.test(expStr) && !/(ml|㎖)/i.test(rawName)) metric = 'g';
+    if (!(servingG > 0)) return null;
+    if (!SERVING_UNITS.includes(unit)) unit = '인분';
+    const scale = servingG / 100;
+    const gLabel = Math.round(servingG * 10) / 10;
+    return {
+      amount: 1,
+      unit,
+      servingG,
+      servingText: `1${unit} (${gLabel}${metric})`,
+      kcal: Math.round(kcal100 * scale),
+      carbs: round1(carb100 * scale),
+      protein: round1(prot100 * scale),
+      fat: round1(fat100 * scale),
+    };
   }
   function ensureItemParts(it) {
     if (!it) return it;
@@ -5447,15 +5643,28 @@
         const it = draft.items[itemIdx];
         if (!it) return;
         it.name = c.name || it.name || '바코드 식품';
-        const parts = parseServingParts(c.serving || it.amount || '1인분');
+        let kcal = Math.max(0, Math.round(Number(c.kcal) || 0));
+        let carbs = Math.max(0, Math.round((Number(c.carbs) || 0) * 10) / 10);
+        let protein = Math.max(0, Math.round((Number(c.protein) || 0) * 10) / 10);
+        let fat = Math.max(0, Math.round((Number(c.fat) || 0) * 10) / 10);
+        let servingStr = c.serving || it.amount || '1인분';
+        // v45: 100g 기준 바코드 제품도 1개·1인분 단위로 자동 환산
+        if (isPer100Serving(c.serving)) {
+          const smart = smartServingFromNutrition(it.name, { kcal, carbs, protein, fat }, c.serving);
+          if (smart) {
+            servingStr = smart.servingText;
+            kcal = smart.kcal; carbs = smart.carbs; protein = smart.protein; fat = smart.fat;
+          }
+        }
+        const parts = parseServingParts(servingStr);
         it._amt = parts.amount;
         it._unit = parts.unit;
         it.amount = formatServing(parts.amount, parts.unit);
-        it.kcal = Math.max(0, Math.round(Number(c.kcal) || 0));
-        it.carbs = Math.max(0, Math.round((Number(c.carbs) || 0) * 10) / 10);
-        it.protein = Math.max(0, Math.round((Number(c.protein) || 0) * 10) / 10);
-        it.fat = Math.max(0, Math.round((Number(c.fat) || 0) * 10) / 10);
-        // v36: 스캔한 제공량·영양값을 자동 계산 기준(base)으로 저장
+        it.kcal = kcal;
+        it.carbs = carbs;
+        it.protein = protein;
+        it.fat = fat;
+        // v36: 스캔한 제공량·영양값을 자동 계산 기준(base)으로 저장 (v45: 환산된 1개/1인분 기준)
         setItemBaseToCurrent(it);
         closeBarcode();
         showToast(c.source ? `${it.name} 영양정보를 불러왔어요 · ${c.source}` : `${it.name} 영양정보를 불러왔어요`);
@@ -5558,20 +5767,34 @@
         }
         const submitBtn = addPanel.querySelector('#bc-add-submit');
         if (submitBtn) submitBtn.onclick = () => {
-          const sbParts = parseServingParts(sbProduct.serving || '1회 제공량');
+          const sbName = sbProduct.name || '바코드 식품';
+          let sbKcal = Math.max(0, Math.round(Number(sbProduct.kcal) || 0));
+          let sbCarbs = Math.max(0, Math.round((Number(sbProduct.carbs) || 0) * 10) / 10);
+          let sbProtein = Math.max(0, Math.round((Number(sbProduct.protein) || 0) * 10) / 10);
+          let sbFat = Math.max(0, Math.round((Number(sbProduct.fat) || 0) * 10) / 10);
+          let sbServingStr = sbProduct.serving || '1회 제공량';
+          // v45: 100g 기준 바코드 제품도 1개·1인분 단위로 자동 환산
+          if (isPer100Serving(sbProduct.serving)) {
+            const smart = smartServingFromNutrition(sbName, { kcal: sbKcal, carbs: sbCarbs, protein: sbProtein, fat: sbFat }, sbProduct.serving);
+            if (smart) {
+              sbServingStr = smart.servingText;
+              sbKcal = smart.kcal; sbCarbs = smart.carbs; sbProtein = smart.protein; sbFat = smart.fat;
+            }
+          }
+          const sbParts = parseServingParts(sbServingStr);
           const item = {
-            name: sbProduct.name || '바코드 식품',
+            name: sbName,
             amount: formatServing(sbParts.amount, sbParts.unit),
-            kcal: Math.max(0, Math.round(Number(sbProduct.kcal) || 0)),
-            carbs: Math.max(0, Math.round((Number(sbProduct.carbs) || 0) * 10) / 10),
-            protein: Math.max(0, Math.round((Number(sbProduct.protein) || 0) * 10) / 10),
-            fat: Math.max(0, Math.round((Number(sbProduct.fat) || 0) * 10) / 10),
+            kcal: sbKcal,
+            carbs: sbCarbs,
+            protein: sbProtein,
+            fat: sbFat,
             _baseAmount: sbParts.amount,
             _baseUnit: sbParts.unit,
-            _baseKcal: Math.max(0, Math.round(Number(sbProduct.kcal) || 0)),
-            _baseCarb: Math.max(0, Math.round((Number(sbProduct.carbs) || 0) * 10) / 10),
-            _baseProtein: Math.max(0, Math.round((Number(sbProduct.protein) || 0) * 10) / 10),
-            _baseFat: Math.max(0, Math.round((Number(sbProduct.fat) || 0) * 10) / 10),
+            _baseKcal: sbKcal,
+            _baseCarb: sbCarbs,
+            _baseProtein: sbProtein,
+            _baseFat: sbFat,
           };
           const types2 = ensureMealTypes();
           const mealType = types2.includes(sbMealType) ? sbMealType : (types2[0] || '간식');
@@ -6461,15 +6684,28 @@
           const it = draft.items[idx];
           if (!it || !c) return;
           it.name = c.name || it.name;
-          const parts = parseServingParts(c.serving || it.amount || '1인분');
+          let kcal = Math.max(0, Math.round(Number(c.kcal) || 0));
+          let carbs = Math.max(0, Math.round((Number(c.carbs) || 0) * 10) / 10);
+          let protein = Math.max(0, Math.round((Number(c.protein) || 0) * 10) / 10);
+          let fat = Math.max(0, Math.round((Number(c.fat) || 0) * 10) / 10);
+          let servingStr = c.serving || it.amount || '1인분';
+          // v45: 100g 기준 영양성분이면 음식 성격에 맞는 1개·1인분·1잔·1병 단위로 자동 환산
+          if (isPer100Serving(c.serving)) {
+            const smart = smartServingFromNutrition(it.name, { kcal, carbs, protein, fat }, c.serving);
+            if (smart) {
+              servingStr = smart.servingText;
+              kcal = smart.kcal; carbs = smart.carbs; protein = smart.protein; fat = smart.fat;
+            }
+          }
+          const parts = parseServingParts(servingStr);
           it._amt = parts.amount;
           it._unit = parts.unit;
           it.amount = formatServing(parts.amount, parts.unit);
-          it.kcal = Math.max(0, Math.round(Number(c.kcal) || 0));
-          it.carbs = Math.max(0, Math.round((Number(c.carbs) || 0) * 10) / 10);
-          it.protein = Math.max(0, Math.round((Number(c.protein) || 0) * 10) / 10);
-          it.fat = Math.max(0, Math.round((Number(c.fat) || 0) * 10) / 10);
-          // v36: 불러온 제공량·영양값을 자동 계산 기준(base)으로 저장
+          it.kcal = kcal;
+          it.carbs = carbs;
+          it.protein = protein;
+          it.fat = fat;
+          // v36: 불러온 제공량·영양값을 자동 계산 기준(base)으로 저장 (v45: 환산된 1개/1인분 기준)
           setItemBaseToCurrent(it);
           const card = body.querySelector(`.diet-item-card[data-item-idx="${idx}"]`);
           if (card) {
@@ -6508,14 +6744,25 @@
             if (emptyAi) emptyAi.onclick = () => runAiFoodSearch(idx, q, [], base);
             return;
           }
+          // v45: 기본정보 카드도 1개·1인분 단위로 환산해 표시 (탭 시 행에 들어가는 값과 일치)
+          const baseSmart = (base && isPer100Serving(base.serving || '100g당'))
+            ? smartServingFromNutrition(base.name, base, base.serving || '100g당')
+            : null;
+          const baseView = base ? {
+            kcal: baseSmart ? baseSmart.kcal : base.kcal,
+            carbs: baseSmart ? baseSmart.carbs : base.carbs,
+            protein: baseSmart ? baseSmart.protein : base.protein,
+            fat: baseSmart ? baseSmart.fat : base.fat,
+            servingText: baseSmart ? baseSmart.servingText : (base.serving || '100g당'),
+          } : null;
           const baseCardHtml = base ? `
             <button type="button" class="dr-search-result dr-base-card" data-dr-kr-base="1">
               <div class="dr-sr-top">
                 <span class="dr-base-title"><span class="dr-sr-name dr-base-name">${esc(base.name)}</span><span class="dr-base-badge">기본정보</span></span>
-                <span class="dr-sr-kcal">${fmtVol(base.kcal)} kcal</span>
+                <span class="dr-sr-kcal">${fmtVol(baseView.kcal)} kcal</span>
               </div>
-              <div class="dr-sr-meta dr-base-macros">탄 ${fmtNum(base.carbs)}g · 단 ${fmtNum(base.protein)}g · 지 ${fmtNum(base.fat)}g · ${esc(base.serving || '100g당')} (관련 ${base.sampleCount}개 기준)</div>
-              <div class="dr-sr-src">식약처·HACCP DB · 탭하면 이 값으로 입력해요</div>
+              <div class="dr-sr-meta dr-base-macros">탄 ${fmtNum(baseView.carbs)}g · 단 ${fmtNum(baseView.protein)}g · 지 ${fmtNum(baseView.fat)}g · ${esc(baseView.servingText)} (관련 ${base.sampleCount}개 기준)</div>
+              <div class="dr-sr-src">식약처·HACCP DB · ${esc(baseView.servingText)} 기준 · 탭하면 이 값으로 입력해요</div>
             </button>
           ` : '';
           showSearchPanel(idx, `
@@ -6543,15 +6790,15 @@
           if (!panel) return;
           const baseBtn = panel.querySelector('[data-dr-kr-base]');
           if (baseBtn && base) {
-            // 기본정보 카드 탭 → 검색어 이름 · 100g · 대표 영양성분으로 바로 입력(_baseAmount=100, _baseUnit='g')
+            // 기본정보 카드 탭 → v45: 100g 기준이면 1개·1인분 단위로 환산한 값으로 바로 입력
             baseBtn.onclick = () => {
               fillItemFromCandidate(idx, {
                 name: base.name,
-                serving: base.serving || '100g당',
-                kcal: base.kcal,
-                carbs: base.carbs,
-                protein: base.protein,
-                fat: base.fat,
+                serving: baseSmart ? baseSmart.servingText : (base.serving || '100g당'),
+                kcal: baseView.kcal,
+                carbs: baseView.carbs,
+                protein: baseView.protein,
+                fat: baseView.fat,
                 source: '식약처·HACCP DB 기본정보',
               });
             };

@@ -1,6 +1,6 @@
 {
-  "versionCode": 44,
-  "versionName": "1.1.42",
+  "versionCode": 45,
+  "versionName": "1.1.43",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "상단바 실시간 알림 복구, 세트 증량 버튼, 이전 기록 탭 입력, 인라인 검증 문구, 알림 볼륨 슬라이더(기본 50%), 리버스 펙덱 명칭 시티드 수정"
+  "notes": "증량 없음 시 직전 무게 그대로 복사, 상단바 알림 문구 간결화(시각·볼륨 제거), 음식 1개·1인분 스마트 단위 자동 환산"
 }
