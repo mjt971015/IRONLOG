@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 41;
-  const APP_VERSION_NAME = '1.1.39';
+  const APP_VERSION_CODE = 42;
+  const APP_VERSION_NAME = '1.1.40';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -40,6 +40,7 @@
   let exFavOnly = false;
   let statSelectedEx = null;
   let statExQuery = '';
+  let stat1rmSel = null; // v42: 1RM 그래프에서 선택한 점 { exId, idx }
   let weightChartRange = '7d';
   const WEIGHT_CHART_RANGES = [
     { key: '7d', label: '7일', days: 7 },
@@ -671,13 +672,13 @@
       const log = logs[i];
       const entry = (log.exercises || []).find(e => e.id === exId);
       if (!entry || !entry.sets || !entry.sets.length) continue;
-      let maxW = 0, max1RM = 0, vol = 0;
+      let maxW = 0, max1RM = 0, vol = 0, bestSet = null;
       entry.sets.forEach(s => {
         const w = Number(s.w) || 0;
         const r = Number(s.r) || 0;
         if (w > maxW) maxW = w;
         const rm = calc1RM(w, r);
-        if (rm > max1RM) max1RM = rm;
+        if (rm > max1RM) { max1RM = rm; bestSet = { w, r, rm }; }
         if (s.type !== 'W') vol += w * r;
       });
       out.push({
@@ -686,6 +687,7 @@
         sets: entry.sets,
         maxW,
         max1RM,
+        bestSet,
         vol,
       });
     }
@@ -3608,7 +3610,8 @@
     if (!statSelectedEx || !loggedExIds.includes(statSelectedEx)) statSelectedEx = loggedExIds[0] || null;
     if (filteredStatExIds.length && !filteredStatExIds.includes(statSelectedEx)) statSelectedEx = filteredStatExIds[0];
     const selHist = statSelectedEx ? getExerciseHistory(statSelectedEx) : [];
-    const selPts = selHist.slice(-14).map(h => ({ date: h.date, val: h.max1RM || h.maxW }));
+    const selPts = stat1rmPts(selHist);
+    const selStatIdx = getStat1rmSelIdx(statSelectedEx, selPts);
 
     return `
       <div class="${pageHeadCls()}">
@@ -3626,17 +3629,19 @@
       </div>
 
       <div class="card">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;">
-          <h2 class="sec-title">종목별 추정 1RM 추세</h2>
-        </div>
+        <h2 class="sec-title">종목별 추정 1RM 추세</h2>
         ${loggedExIds.length ? `
+          <div class="th-desc" id="stat-ex-desc">${esc(stat1rmDescText(selPts, settings.unit))}</div>
           <div class="search-box stat-ex-search">
             ${glyph('search', 'glyph-sm')}
             <input class="search-input" id="stat-ex-search" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="종목명 검색 (한글·영문·초성)" value="${esc(statExQuery)}" aria-label="1RM 추세 종목 검색">
             <button class="stat-ex-clear" id="stat-ex-search-clear" aria-label="검색어 지우기" style="display:${statExQuery ? 'inline-flex' : 'none'};">${glyph('x', 'glyph-sm')}</button>
           </div>
           <div class="chip-strip" id="stat-ex-chips">${buildStatExChipsHtml(filteredStatExIds)}</div>
-          <div class="chart-wrap" id="stat-ex-chart">${filteredStatExIds.length ? buildLineChartSvg(selPts, settings.unit) : buildStatExEmptyHtml()}</div>
+          <div id="stat-ex-summary-wrap">${filteredStatExIds.length ? buildStat1rmSummaryHtml(selPts, settings.unit) : ''}</div>
+          <div class="chart-wrap th-1rm-chart" id="stat-ex-chart">${filteredStatExIds.length ? buildStat1rmChartSvg(selPts, settings.unit, selStatIdx) : buildStatExEmptyHtml()}</div>
+          <div class="th-hint${filteredStatExIds.length ? '' : ' hidden'}" id="stat-ex-hint">점을 탭하면 그날 기록이 보여요</div>
+          <div class="th-detail${filteredStatExIds.length && selStatIdx >= 0 ? '' : ' hidden'}" id="stat-ex-detail">${selStatIdx >= 0 ? esc(stat1rmDetailText(selPts[selStatIdx], settings.unit)) : ''}</div>
         ` : `<div class="empty-state" style="padding:20px;">운동을 기록하면 종목별 성장 그래프가 자동으로 그려져요.</div>`}
       </div>
 
@@ -3739,24 +3744,168 @@
       return `<button class="chip ${id === statSelectedEx ? 'active' : ''}" data-stat-ex="${esc(id)}">${esc(ex.ko)}</button>`;
     }).join('');
   }
+  // ---- v42: 종목별 추정 1RM 추세 가독성 개선 (설명·요약·축 단위·점 탭 상세) ----
+  function stat1rmPts(hist) {
+    return (hist || []).slice(-14).map(h => ({
+      date: h.date,
+      val: h.max1RM || h.maxW,
+      bestSet: h.bestSet || null,
+      maxW: h.maxW,
+      has1rm: h.max1RM > 0,
+    }));
+  }
+  function stat1rmDescText(pts, unit) {
+    return `최근 ${(pts || []).length}회 · 단위: ${unit} · 1회 최대 중량 추정 (무게×(1+횟수÷30))`;
+  }
+  function buildStat1rmSummaryHtml(pts, unit) {
+    if (!pts || !pts.length) return '';
+    const vals = pts.map(p => Number(p.val) || 0);
+    const max = Math.max(...vals);
+    const last = vals[vals.length - 1];
+    const diff = Math.round((last - vals[0]) * 10) / 10;
+    const diffText = diff > 0 ? `+${fmtNum(diff)}${unit}` : (diff < 0 ? `-${fmtNum(Math.abs(diff))}${unit}` : '변동 없음');
+    const cls = diff > 0 ? 'up' : (diff < 0 ? 'down' : 'flat');
+    return `<div class="th-summary" id="stat-ex-summary" aria-label="추정 1RM 핵심 요약">
+      <span class="th-sum-item">최고 <b>${fmtNum(max)}${esc(unit)}</b></span>
+      <span class="th-sum-sep">·</span>
+      <span class="th-sum-item">최근 <b>${fmtNum(last)}${esc(unit)}</b></span>
+      <span class="th-sum-sep">·</span>
+      <span class="th-sum-change ${cls}" id="stat-ex-change" title="첫 기록 대비 변화">${esc(diffText)}</span>
+    </div>`;
+  }
+  function stat1rmDetailText(pt, unit) {
+    if (!pt) return '';
+    const d = new Date(pt.date);
+    const md = `${d.getMonth() + 1}/${d.getDate()}`;
+    const bs = pt.bestSet;
+    const parts = [md];
+    if (bs && Number(bs.w) > 0 && Number(bs.r) > 0) {
+      parts.push(`최고 세트 ${fmtNum(bs.w)}${unit} × ${fmtNum(bs.r)}회`);
+    } else if (!pt.has1rm) {
+      parts.push(`최고 중량 ${fmtNum(pt.maxW || pt.val)}${unit}`);
+    }
+    if (pt.has1rm !== false) parts.push(`추정 1RM ${fmtNum(pt.val)}${unit}`);
+    return parts.join(' · ');
+  }
+  function getStat1rmSelIdx(exId, pts) {
+    if (!pts || !pts.length) return -1;
+    if (stat1rmSel && stat1rmSel.exId === exId && stat1rmSel.idx >= 0 && stat1rmSel.idx < pts.length) return stat1rmSel.idx;
+    return pts.length - 1; // 종목을 바꾸면 최근 기록(마지막 점)을 선택
+  }
+  function buildStat1rmChartSvg(points, unit, selectedIdx) {
+    if (!points.length) {
+      return `<div class="empty-state" style="padding:26px 8px;">아직 이 운동의 기록이 없어요.<br>한 번 기록하면 추세 그래프가 그려져요.</div>`;
+    }
+    const W = 340, H = 190, padR = 12, padT = 14, padB = 30;
+    const vals = points.map(p => Number(p.val) || 0);
+    const rawMin = Math.min(...vals), rawMax = Math.max(...vals);
+    const hasSpread = rawMin !== rawMax;
+    let minV = rawMin, maxV = rawMax;
+    if (!hasSpread) { minV = Math.max(0, minV - 5); maxV = maxV + 5; }
+    const midV = (rawMin + rawMax) / 2;
+    const u = unit || '';
+    const yRows = [{ v: maxV, kind: 'max' }, ...(hasSpread ? [{ v: midV, kind: 'mid' }] : []), { v: minV, kind: 'min' }];
+    const yLabels = yRows.map(r => `${fmtNum(r.v)}${u}`);
+    const padL = Math.max(46, Math.min(86, Math.ceil(Math.max(...yLabels.map(t => t.length)) * 6.4) + 12));
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const midY = padT + plotH / 2;
+    const yPos = (v) => padT + (1 - (v - minV) / (maxV - minV)) * plotH;
+    const xStep = points.length > 1 ? plotW / (points.length - 1) : 0;
+    const coords = points.map((p, i) => ({
+      x: points.length > 1 ? padL + i * xStep : padL + plotW / 2,
+      y: yPos(Number(p.val) || 0),
+      p, i,
+    }));
+    const poly = coords.map(c => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+    const fmtD = ts => { const d = new Date(ts); return `${d.getMonth() + 1}/${d.getDate()}`; };
+
+    const gridHtml = yRows.map(r => {
+      const y = r.kind === 'mid' ? midY : yPos(r.v);
+      return `<line class="th-grid" x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" />`;
+    }).join('');
+    const yTextHtml = yRows.map((r, i) => {
+      const y = (r.kind === 'mid' ? midY : yPos(r.v)) + 4;
+      return `<text class="th-y-label" x="${padL - 8}" y="${y.toFixed(1)}" text-anchor="end">${esc(yLabels[i])}</text>`;
+    }).join('');
+    const xLabels = [];
+    if (points.length === 1) {
+      xLabels.push({ x: padL + plotW / 2, anchor: 'middle', text: fmtD(points[0].date) });
+    } else if (points.length === 2) {
+      xLabels.push({ x: padL, anchor: 'start', text: fmtD(points[0].date) });
+      xLabels.push({ x: W - padR, anchor: 'end', text: fmtD(points[points.length - 1].date) });
+    } else {
+      const midTs = (Number(points[0].date) + Number(points[points.length - 1].date)) / 2;
+      xLabels.push({ x: padL, anchor: 'start', text: fmtD(points[0].date) });
+      xLabels.push({ x: padL + plotW / 2, anchor: 'middle', text: fmtD(midTs) });
+      xLabels.push({ x: W - padR, anchor: 'end', text: fmtD(points[points.length - 1].date) });
+    }
+    const xTextHtml = xLabels.map(l => `<text class="th-x-label" x="${l.x.toFixed(1)}" y="${H - 10}" text-anchor="${l.anchor}">${esc(l.text)}</text>`).join('');
+    const dotsHtml = coords.map(c => {
+      const sel = c.i === selectedIdx;
+      const cx = c.x.toFixed(1), cy = c.y.toFixed(1);
+      return `<g class="th-pt${sel ? ' selected' : ''}" data-1rm-point="${c.i}" role="button" aria-label="${esc(stat1rmDetailText(c.p, u))}">
+        <circle class="th-hit" cx="${cx}" cy="${cy}" r="13" />
+        ${sel ? `<circle class="th-sel-ring" cx="${cx}" cy="${cy}" r="9" />` : ''}
+        <circle class="th-dot${sel ? ' sel' : ''}" cx="${cx}" cy="${cy}" r="${sel ? 4.8 : 4}" />
+      </g>`;
+    }).join('');
+    return `
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="추정 1RM 추세 그래프">
+        ${gridHtml}
+        ${yTextHtml}
+        ${xTextHtml}
+        ${coords.length > 1 ? `<polyline fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${poly}" />` : ''}
+        ${dotsHtml}
+      </svg>
+    `;
+  }
+  function bindStat1rmPointEvents() {
+    const chartEl = document.getElementById('stat-ex-chart');
+    if (!chartEl) return;
+    chartEl.querySelectorAll('[data-1rm-point]').forEach(g => {
+      g.onclick = (ev) => {
+        ev.preventDefault();
+        const idx = Number(g.getAttribute('data-1rm-point'));
+        const pts = statSelectedEx ? stat1rmPts(getExerciseHistory(statSelectedEx)) : [];
+        if (!pts.length || !Number.isFinite(idx) || idx < 0 || idx >= pts.length) return;
+        if (stat1rmSel && stat1rmSel.exId === statSelectedEx && stat1rmSel.idx === idx) return;
+        stat1rmSel = { exId: statSelectedEx, idx };
+        renderStatExChart();
+      };
+    });
+  }
   function renderStatExChart() {
     const chartEl = document.getElementById('stat-ex-chart');
     if (!chartEl) return;
     const ids = filterStatExIds(getLoggedExerciseIds());
-    if (!ids.length) { chartEl.innerHTML = buildStatExEmptyHtml(); return; }
-    if (!ids.includes(statSelectedEx)) statSelectedEx = ids[0];
-    const hist = getExerciseHistory(statSelectedEx);
-    const pts = hist.slice(-14).map(h => ({ date: h.date, val: h.max1RM || h.maxW }));
-    chartEl.innerHTML = buildLineChartSvg(pts, settings.unit);
+    if (ids.length && !ids.includes(statSelectedEx)) { statSelectedEx = ids[0]; stat1rmSel = null; }
+    const pts = statSelectedEx ? stat1rmPts(getExerciseHistory(statSelectedEx)) : [];
+    const show = ids.length > 0 && pts.length > 0;
+    const selIdx = show ? getStat1rmSelIdx(statSelectedEx, pts) : -1;
+    const descEl = document.getElementById('stat-ex-desc');
+    if (descEl) descEl.textContent = stat1rmDescText(pts, settings.unit);
+    const sumEl = document.getElementById('stat-ex-summary-wrap');
+    if (sumEl) sumEl.innerHTML = show ? buildStat1rmSummaryHtml(pts, settings.unit) : '';
+    chartEl.innerHTML = ids.length ? buildStat1rmChartSvg(pts, settings.unit, selIdx) : buildStatExEmptyHtml();
+    const hintEl = document.getElementById('stat-ex-hint');
+    if (hintEl) hintEl.classList.toggle('hidden', !show);
+    const detEl = document.getElementById('stat-ex-detail');
+    if (detEl) {
+      detEl.classList.toggle('hidden', !show || selIdx < 0);
+      detEl.textContent = show && selIdx >= 0 ? stat1rmDetailText(pts[selIdx], settings.unit) : '';
+    }
+    bindStat1rmPointEvents();
   }
   function updateStatsExResults() {
     const ids = filterStatExIds(getLoggedExerciseIds());
-    if (ids.length && !ids.includes(statSelectedEx)) statSelectedEx = ids[0];
+    if (ids.length && !ids.includes(statSelectedEx)) { statSelectedEx = ids[0]; stat1rmSel = null; }
     const chipsEl = document.getElementById('stat-ex-chips');
     if (chipsEl) {
       chipsEl.innerHTML = buildStatExChipsHtml(ids);
       chipsEl.querySelectorAll('[data-stat-ex]').forEach(btn => {
         btn.onclick = () => {
+          if (statSelectedEx !== btn.dataset.statEx) stat1rmSel = null;
           statSelectedEx = btn.dataset.statEx;
           chipsEl.querySelectorAll('[data-stat-ex]').forEach(x => x.classList.toggle('active', x === btn));
           renderStatExChart();

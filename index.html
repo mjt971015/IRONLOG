@@ -2800,6 +2800,25 @@ input:focus, select:focus, textarea:focus {
   .meal-card.is-dragging { outline-color: #FB923C; box-shadow: 0 10px 26px rgb(251 146 60 / .32); }
 }
 body.diet-meal-dragging { user-select: none; -webkit-user-select: none; }
+/* v42: 종목별 추정 1RM 추세 그래프 가독성 개선 */
+.th-desc { font-size: 11.5px; color: var(--quiet); line-height: 1.45; margin: 2px 0 8px; }
+.th-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; font-size: 12px; color: var(--quiet); margin: 2px 0 0; line-height: 1.5; }
+.th-sum-item b { color: var(--text); font-weight: 800; margin-left: 2px; }
+.th-sum-sep { color: var(--faint); margin: 0 5px; }
+.th-sum-change { font-size: 12.5px; font-weight: 800; color: var(--quiet); }
+.th-sum-change.up { color: var(--orange, #EA580C); }
+.th-sum-change.down, .th-sum-change.flat { color: var(--quiet); }
+.th-1rm-chart { height: 190px; margin-top: 4px; }
+.th-1rm-chart svg { width: 100%; height: 100%; display: block; }
+.th-grid { stroke: var(--faint); opacity: .45; stroke-width: 1; stroke-dasharray: 3 4; }
+.th-y-label, .th-x-label { fill: var(--quiet); font-size: 10.5px; font-weight: 600; }
+.th-pt { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.th-pt .th-hit { fill: transparent; }
+.th-dot { fill: var(--accent); }
+.th-dot.sel { fill: var(--orange, #EA580C); }
+.th-sel-ring { fill: none; stroke: var(--orange, #EA580C); stroke-width: 2; }
+.th-hint { font-size: 11.5px; color: var(--quiet); margin-top: 8px; text-align: center; line-height: 1.4; }
+.th-detail { margin-top: 6px; background: var(--fill); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; font-weight: 700; color: var(--text); text-align: center; line-height: 1.45; }
 </style>
 </head>
 <body>

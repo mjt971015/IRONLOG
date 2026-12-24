@@ -1,6 +1,6 @@
 {
-  "versionCode": 41,
-  "versionName": "1.1.39",
+  "versionCode": 42,
+  "versionName": "1.1.40",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "식단 기록 아침·점심·저녁·간식 기본 정렬 + 길게 눌러 드래그 순서 변경"
+  "notes": "식단 기본 정렬·길게 눌러 순서 변경 + 종목별 추정 1RM 추세 그래프 가독성 개선"
 }
