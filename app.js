@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 32;
-  const APP_VERSION_NAME = '1.1.30';
+  const APP_VERSION_CODE = 33;
+  const APP_VERSION_NAME = '1.1.31';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -2129,10 +2129,10 @@
 
   // ---- v31: 여성 주기 캘린더 (생리 예정일·배란일·가임기 예상 + 주기별 운동·식단 컨디션 팁) ----
   const CYCLE_PHASES = {
-    period: { key: 'period', label: '생리기', tip: '무리한 고중량보다 가벼운 운동·스트레칭으로 컨디션을 챙겨 보세요!' },
-    follicular: { key: 'follicular', label: '난포기', tip: '컨디션·근력이 오르는 시기예요. PR이나 고중량 세트에 도전해 보세요!' },
-    ovul: { key: 'ovul', label: '배란·가임기', tip: '체력이 좋은 시기예요. 루틴대로 강도 있게 운동하고 수분을 충분히 챙기세요!' },
-    luteal: { key: 'luteal', label: '황체기', tip: '식욕과 부종이 늘기 쉬워요. 수분·단백질을 챙기고 강도는 살짝 조절해도 좋아요!' },
+    period: { key: 'period', label: '생리기', short: '생리기', tip: '무리한 고중량보다 가벼운 운동·스트레칭으로 컨디션을 챙겨 보세요!' },
+    follicular: { key: 'follicular', label: '난포기', short: '난포기', tip: '컨디션·근력이 오르는 시기예요. PR이나 고중량 세트에 도전해 보세요!' },
+    ovul: { key: 'ovul', label: '배란·가임기', short: '가임기', tip: '체력이 좋은 시기예요. 루틴대로 강도 있게 운동하고 수분을 충분히 챙기세요!' },
+    luteal: { key: 'luteal', label: '황체기', short: '황체기', tip: '식욕과 부종이 늘기 쉬워요. 수분·단백질을 챙기고 강도는 살짝 조절해도 좋아요!' },
   };
   const CYCLE_DEFAULTS = { lastStart: '', cycleLength: 28, periodLength: 5 };
 
@@ -2214,9 +2214,29 @@
     return String(dk || '').slice(5);
   }
   // v32: 상단 헤더(아이언쌤 왼쪽) 주기 캘린더 pill — cycleEnabled일 때만 렌더
+  // v33: 현재 주기 단계 표시(주기 · 난포기 등). lastStart가 없으면 '주기'만.
+  function cycleHeaderLabel() {
+    if (settings.cycleEnabled !== true) return '';
+    const data = loadCycleData();
+    if (!data.lastStart) return '주기';
+    const info = getCycleDayInfo(data, localDateKey(Date.now()));
+    const ph = info ? CYCLE_PHASES[info.phase] : null;
+    const short = ph ? (ph.short || ph.label) : '';
+    return short ? `주기 · ${short}` : '주기';
+  }
   function cycleHeaderBtn() {
     if (settings.cycleEnabled !== true) return '';
-    return `<button class="cycle-head-pill" id="header-cycle-btn" type="button" aria-label="주기 캘린더 열기" title="주기 캘린더 열기">${glyph('calendar')}<span>주기</span></button>`;
+    const label = cycleHeaderLabel();
+    return `<button class="cycle-head-pill" id="header-cycle-btn" type="button" aria-label="주기 캘린더 열기 (${esc(label)})" title="주기 캘린더 열기">${glyph('calendar')}<span class="cycle-head-text" id="header-cycle-text">${esc(label)}</span></button>`;
+  }
+  function refreshCycleHeaderPill() {
+    if (settings.cycleEnabled !== true) return;
+    const txt = document.getElementById('header-cycle-text');
+    const btn = document.getElementById('header-cycle-btn');
+    if (!txt || !btn) return;
+    const label = cycleHeaderLabel();
+    if (txt.textContent !== label) txt.textContent = label;
+    btn.setAttribute('aria-label', `주기 캘린더 열기 (${label})`);
   }
   function pageHeadCls() {
     return settings.cycleEnabled === true ? 'page-head has-cycle' : 'page-head';
@@ -2385,6 +2405,7 @@
         }
         const last = parseCycleDateKey(lastEl.value) ? lastEl.value : '';
         data = saveCycleData({ lastStart: last, cycleLength: len, periodLength: per });
+        refreshCycleHeaderPill();
         if (note) showHint(note);
         else if (showSaved) showHint(data.lastStart ? '변경 사항이 자동 저장됐어요' : '');
         renderSummary();

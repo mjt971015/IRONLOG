@@ -2429,12 +2429,26 @@ input:focus, select:focus, textarea:focus {
   flex-shrink: 0;
 }
 .cycle-head-pill .glyph { width: 15px; height: 15px; stroke-width: 2.1; }
-@media (max-width: 379px) {
+/* v33: 현재 단계 라벨(주기 · 난포기 등)까지 한 줄에 들어가도록 좁은 화면 컴팩트화 */
+.cycle-head-text { display: inline-block; line-height: 1; }
+@media (max-width: 560px) {
   .page-head.has-cycle { gap: 8px; }
   .page-head.has-cycle .page-title { font-size: 18px; }
   .page-head.has-cycle .page-head-actions { gap: 4px; }
-  .cycle-head-pill { height: 34px; padding: 0 9px 0 7px; font-size: 11px; gap: 3px; }
-  .cycle-head-pill .glyph { width: 14px; height: 14px; }
+  .page-head.has-cycle .page-head-actions .icon-btn { width: 38px; height: 38px; }
+  .cycle-head-pill { height: 34px; padding: 0 9px; font-size: 11px; gap: 0; }
+  .cycle-head-pill .glyph { display: none; }
+  .page-head.has-cycle .coach-pill { height: 34px; padding: 0 8px 0 5px; font-size: 11px; gap: 4px; }
+  .page-head.has-cycle .coach-avatar-pill { width: 21px; height: 21px; }
+}
+@media (max-width: 379px) {
+  .page-head.has-cycle { gap: 4px; }
+  .page-head.has-cycle .page-title { font-size: 17px; letter-spacing: -0.025em; }
+  .page-head.has-cycle .page-head-actions { gap: 3px; }
+  .page-head.has-cycle .page-head-actions .icon-btn { width: 36px; height: 36px; }
+  .page-head.has-cycle .coach-pill { height: 32px; padding: 0 6px 0 3px; font-size: 10px; gap: 2px; }
+  .page-head.has-cycle .coach-avatar-pill { width: 18px; height: 18px; }
+  .cycle-head-pill { height: 32px; padding: 0 8px; font-size: 11px; }
 }
 .cycle-calc-hint {
   display: flex;

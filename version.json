@@ -1,6 +1,6 @@
 {
-  "versionCode": 32,
-  "versionName": "1.1.30",
+  "versionCode": 33,
+  "versionName": "1.1.31",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "주기 캘린더 버튼을 상단 헤더 아이언쌤 왼쪽으로 이동"
+  "notes": "안드로이드 하단 바 높이 복구, 상단 주기 버튼 현재 단계 표기(주기 · 난포기 등)"
 }
