@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 45;
-  const APP_VERSION_NAME = '1.1.43';
+  const APP_VERSION_CODE = 46;
+  const APP_VERSION_NAME = '1.1.44';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -581,6 +581,10 @@
         if (!settings.dietCardOrder || typeof settings.dietCardOrder !== 'object' || Array.isArray(settings.dietCardOrder)) settings.dietCardOrder = {};
         if (!Array.isArray(settings.mealTypes) || !settings.mealTypes.length) {
           settings.mealTypes = DEFAULT_MEAL_TYPES.concat(settings.customMealTypes.filter(t => t && !DEFAULT_MEAL_TYPES.includes(t)));
+        }
+        // v46: 기존 단일 활동량(activity 배수)만 저장된 설정 → 평소 생활 활동량 + 주간 운동 횟수로 자동 매핑
+        if (settings.bodyProfile && typeof settings.bodyProfile === 'object' && migrateActivitySplit(settings.bodyProfile)) {
+          saveSettings();
         }
       }
     }
@@ -7158,6 +7162,60 @@
     return out;
   }
 
+  // ---- v46: 활동량 분리(평소 생활 활동량 + 주간 운동 횟수) · 현실 TDEE ----
+  // 기존의 단일 활동 배수(1.2~1.9)는 좌식 직장인 + 주 5~6회 웨이트를 크게 과대 계산했음 →
+  // 일상 활동(기초대사 × 배수)과 운동(체중 기반 회당 소모 × 주간 횟수 ÷ 7)을 분리해서 더한다.
+  const NEAT_LEVELS = [
+    { value: 'sedentary', mult: 1.25, label: '좌식 (사무직·책상 위주)' },
+    { value: 'light', mult: 1.35, label: '가벼운 활동 (출퇴근 걷기·자주 서 있음)' },
+    { value: 'moderate', mult: 1.47, label: '보통 (외근·이동 많은 업무)' },
+    { value: 'active', mult: 1.60, label: '활동적 (육체노동·하루 종일 이동)' },
+  ];
+  const WORKOUT_FREQS = [
+    { value: 0, label: '거의 안 함 (0회)' },
+    { value: 1.5, label: '주 1~2회' },
+    { value: 3.5, label: '주 3~4회' },
+    { value: 5.5, label: '주 5~6회' },
+    { value: 7, label: '매일 (7회)' },
+  ];
+  function neatMultiplierOf(level) {
+    const f = NEAT_LEVELS.find(o => o.value === level);
+    return f ? f.mult : NEAT_LEVELS[0].mult;
+  }
+  function recommendWorkoutFreq(autoAvg) {
+    const n = Number(autoAvg) || 0;
+    if (n >= 5) return 5.5;
+    if (n >= 3) return 3.5;
+    if (n >= 1) return 1.5;
+    return 0;
+  }
+  // v46: 기존 activity(숫자 배수)만 저장된 사용자/백업 파일 → neatLevel·workoutFreq 자동 매핑
+  // (명시된 neatLevel/workoutFreq가 없을 때만)
+  function migrateActivitySplit(profile) {
+    if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return false;
+    if (!Object.keys(profile).length) return false;
+    let changed = false;
+    const hasNeat = NEAT_LEVELS.some(o => o.value === profile.neatLevel);
+    const freqRaw = profile.workoutFreq;
+    const freqNum = Number(freqRaw);
+    const hasFreq = freqRaw !== '' && freqRaw != null && Number.isFinite(freqNum) && freqNum >= 0 && freqNum <= 7;
+    if (!hasNeat || !hasFreq) {
+      const act = Number(profile.activity);
+      let neat = 'sedentary';
+      let freq = 0;
+      if (Number.isFinite(act) && act > 0) {
+        if (act <= 1.25) { neat = 'sedentary'; freq = 0; }
+        else if (act <= 1.42) { neat = 'sedentary'; freq = 1.5; }
+        else if (act <= 1.60) { neat = 'sedentary'; freq = 3.5; }
+        else if (act <= 1.80) { neat = 'sedentary'; freq = 5.5; }
+        else { neat = 'moderate'; freq = 7; }
+      }
+      if (!hasNeat) { profile.neatLevel = neat; changed = true; }
+      if (!hasFreq) { profile.workoutFreq = freq; changed = true; }
+    }
+    return changed;
+  }
+
   function calcMacroTargets(p) {
     const w = Number(p.weight) || 0;
     const h = Number(p.height) || 0;
@@ -7168,7 +7226,11 @@
     const hasTw = Number(p.targetWeight) > 0;
     const tw = hasTw ? Number(p.targetWeight) : w;
     const tsmm = Number(p.targetSmm) || 0;
-    const act = Number(p.activity) || 1.55;
+    // v46: 평소 생활 활동량(배수) + 주간 운동 횟수(회/주) 분리
+    const neatLevel = NEAT_LEVELS.some(o => o.value === p.neatLevel) ? p.neatLevel : 'sedentary';
+    const neatMult = neatMultiplierOf(neatLevel);
+    const freqRaw = Number(p.workoutFreq);
+    const workoutFreq = Number.isFinite(freqRaw) ? Math.min(7, Math.max(0, freqRaw)) : 0;
     const inbodyBmr = Number(p.inbodyBmr) || 0;
     if (w <= 0) return null;
     // 키 없이도 체지방률·골격근량·InBody BMR이 있으면 추정/실측 BMR로 계산 가능
@@ -7193,7 +7255,12 @@
     } else {
       bmr = 10 * w + 6.25 * h - 5 * age + (p.sex === 'F' ? -161 : 5);
     }
-    const tdee = Math.round(bmr * act);
+    // v46: 현실 TDEE = 일상(기초대사 × 생활 활동 배수) + 운동(회당 소모 × 주간 횟수 ÷ 7)
+    // 회당 소모: 체중 40~150kg 보정 × 4.3 (75kg ≈ 323 kcal, 1시간 근력 운동 + EPOC 현실치)
+    const neatKcal = bmr * neatMult;
+    const perSession = Math.round(Math.min(150, Math.max(40, w)) * 4.3);
+    const eatDaily = Math.round((workoutFreq * perSession) / 7);
+    const tdee = Math.round(neatKcal + eatDaily);
     const dw = tw - w;
     const ds = smm > 0 && tsmm > 0 ? tsmm - smm : 0;
     const dbf = bf > 0 && tbf > 0 ? tbf - bf : 0;
@@ -7317,6 +7384,8 @@
       bmrIsInbody: inbodyBmr > 0,
       bfDriven, bfSummary, bfNote, bfNotice,
       fatDeltaKg, leanDeltaKg, targetBodyFatPctUsed: tbf,
+      neatKcal: Math.round(neatKcal), neatMult, neatLevel, workoutFreq,
+      perSession, eatDaily,
     };
   }
 
@@ -7334,6 +7403,7 @@
       <div style="font-size:11px;font-weight:750;color:var(--quiet);">권장 하루 칼로리</div>
       <div class="calc-result-kcal">하루 ${fmtVol(c.kcal)} kcal</div>
       <div style="font-size:12.5px;color:var(--quiet);margin-top:4px;line-height:1.5;">${bmrLine} · 유지 ${fmtVol(c.tdee)} kcal</div>
+      <div class="calc-result-tdee">일상 ${fmtVol(c.neatKcal)} (×${Number(c.neatMult).toFixed(2)}) + 운동 평균 +${fmtVol(c.eatDaily)} kcal</div>
       ${c.bfSummary ? `<div class="calc-result-bf">${esc(c.bfSummary)}</div>` : ''}
       <div class="calc-result-period">
         <span>예상 기간: <b>${c.recWeeks}주 권장</b> ${esc(c.paceNote)}</span>
@@ -7355,13 +7425,19 @@
   function openDietGoalSheet() {
     const g = settings.dietGoals || { kcal: 2400, carbs: 280, protein: 160, fat: 70 };
     const autoAvg = getWeeklyWorkoutAvg();
-    const defaultAct = autoAvg >= 5 ? 1.725 : autoAvg >= 3 ? 1.55 : autoAvg >= 1 ? 1.375 : 1.2;
+    const defaultFreq = recommendWorkoutFreq(autoAvg);
     const lastBw = bodyLogs.length ? bodyLogs[bodyLogs.length - 1] : null;
+    const savedProfile = Object.assign({}, settings.bodyProfile || {});
+    if (migrateActivitySplit(savedProfile)) {
+      settings.bodyProfile = Object.assign({}, savedProfile);
+      saveSettings();
+    }
     const p = Object.assign({
       sex: 'M', age: 29, height: '', weight: lastBw && lastBw.weight ? lastBw.weight : '',
       smm: lastBw && lastBw.smm ? lastBw.smm : '', targetWeight: '', targetSmm: '',
-      bodyFatPct: '', targetBodyFatPct: '', inbodyBmr: '', goalWeeks: '', activity: defaultAct,
-    }, settings.bodyProfile || {});
+      bodyFatPct: '', targetBodyFatPct: '', inbodyBmr: '', goalWeeks: '',
+      neatLevel: 'sedentary', workoutFreq: defaultFreq,
+    }, savedProfile);
 
     openSheet('목표 칼로리 계산기 & 설정', `
       <div class="inbody-card">
@@ -7380,7 +7456,7 @@
         <div class="inbody-status" id="ib-status"></div>
       </div>
       <div style="font-size:13px;font-weight:750;margin-bottom:8px;">체성분·목표 기반 자동 계산</div>
-      ${autoAvg > 0 ? `<div style="font-size:11.5px;color:var(--quiet);margin-bottom:10px;">최근 4주 운동 기록 평균 주 ${autoAvg}회 기준으로 활동량을 자동 추천했어요.</div>` : ''}
+      ${autoAvg > 0 ? `<div style="font-size:11.5px;color:var(--quiet);margin-bottom:10px;">최근 4주 운동 기록 평균 주 ${autoAvg}회 기준으로 주간 운동 횟수를 자동 추천했어요.</div>` : ''}
       <div class="field" style="margin-bottom:8px;">
         <label>성별 / 만 나이</label>
         <div style="display:flex;gap:8px;">
@@ -7437,13 +7513,22 @@
         </div>
       </div>
       <div class="field" style="margin-bottom:8px;">
-        <label>활동량 (운동 빈도)</label>
-        <select class="select" id="bp-act">
-          <option value="1.2" ${Number(p.activity) === 1.2 ? 'selected' : ''}>거의 안 함 (좌식 생활)</option>
-          <option value="1.375" ${Number(p.activity) === 1.375 ? 'selected' : ''}>가벼움 (주 1~2회 운동)</option>
-          <option value="1.55" ${Number(p.activity) === 1.55 ? 'selected' : ''}>보통 (주 3~4회 운동)</option>
-          <option value="1.725" ${Number(p.activity) === 1.725 ? 'selected' : ''}>활발함 (주 5~6회 운동)</option>
-          <option value="1.9" ${Number(p.activity) === 1.9 ? 'selected' : ''}>매우 활발함 (매일 고강도)</option>
+        <label>평소 생활 활동량 (일상·업무)</label>
+        <select class="select" id="bp-neat">
+          <option value="sedentary" ${p.neatLevel === 'sedentary' ? 'selected' : ''}>좌식 (사무직·책상 위주)</option>
+          <option value="light" ${p.neatLevel === 'light' ? 'selected' : ''}>가벼운 활동 (출퇴근 걷기·자주 서 있음)</option>
+          <option value="moderate" ${p.neatLevel === 'moderate' ? 'selected' : ''}>보통 (외근·이동 많은 업무)</option>
+          <option value="active" ${p.neatLevel === 'active' ? 'selected' : ''}>활동적 (육체노동·하루 종일 이동)</option>
+        </select>
+      </div>
+      <div class="field" style="margin-bottom:8px;">
+        <label>주간 운동 횟수</label>
+        <select class="select" id="bp-freq">
+          <option value="0" ${Number(p.workoutFreq) === 0 ? 'selected' : ''}>거의 안 함 (0회)</option>
+          <option value="1.5" ${Number(p.workoutFreq) === 1.5 ? 'selected' : ''}>주 1~2회</option>
+          <option value="3.5" ${Number(p.workoutFreq) === 3.5 ? 'selected' : ''}>주 3~4회</option>
+          <option value="5.5" ${Number(p.workoutFreq) === 5.5 ? 'selected' : ''}>주 5~6회</option>
+          <option value="7" ${Number(p.workoutFreq) === 7 ? 'selected' : ''}>매일 (7회)</option>
         </select>
       </div>
       <div class="calc-result-box" id="bp-result-wrap"></div>
@@ -7661,7 +7746,10 @@
           }
         };
       }
-      body.querySelector('#bp-act').onchange = (e) => { p.activity = Number(e.target.value); updateCalcBox(); };
+      const neatSel = body.querySelector('#bp-neat');
+      if (neatSel) neatSel.onchange = (e) => { p.neatLevel = e.target.value; updateCalcBox(); };
+      const freqSel = body.querySelector('#bp-freq');
+      if (freqSel) freqSel.onchange = (e) => { p.workoutFreq = Number(e.target.value); updateCalcBox(); };
       const weeksInp = body.querySelector('#bp-weeks');
       if (weeksInp) {
         weeksInp.oninput = (e) => {
