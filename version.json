@@ -1,6 +1,6 @@
 {
-  "versionCode": 31,
-  "versionName": "1.1.29",
+  "versionCode": 32,
+  "versionName": "1.1.30",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "여성 주기 캘린더(생리 예정일·배란일·가임기 예상·운동/식단 팁) 추가 — 설정 토글형"
+  "notes": "주기 캘린더 버튼을 상단 헤더 아이언쌤 왼쪽으로 이동"
 }

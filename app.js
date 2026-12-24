@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 31;
-  const APP_VERSION_NAME = '1.1.29';
+  const APP_VERSION_CODE = 32;
+  const APP_VERSION_NAME = '1.1.30';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -2213,22 +2213,13 @@
   function fmtCycleMD(dk) {
     return String(dk || '').slice(5);
   }
-  function buildCyclePillHtml() {
-    const data = loadCycleData();
-    let phaseHtml = '';
-    if (data.lastStart) {
-      const sum = getCycleSummary(data, localDateKey(Date.now()));
-      if (sum && sum.phase) phaseHtml = `<span class="cycle-pill-phase">${esc(sum.phase.label)}</span>`;
-    }
-    return `
-      <div class="cycle-entry-row">
-        <button class="cycle-pill" id="diet-cycle-btn" aria-label="주기 캘린더 열기">
-          <span class="cycle-pill-dot" aria-hidden="true"></span>
-          <span>주기 캘린더</span>
-          ${phaseHtml}
-          <span class="cycle-pill-chev" aria-hidden="true">›</span>
-        </button>
-      </div>`;
+  // v32: 상단 헤더(아이언쌤 왼쪽) 주기 캘린더 pill — cycleEnabled일 때만 렌더
+  function cycleHeaderBtn() {
+    if (settings.cycleEnabled !== true) return '';
+    return `<button class="cycle-head-pill" id="header-cycle-btn" type="button" aria-label="주기 캘린더 열기" title="주기 캘린더 열기">${glyph('calendar')}<span>주기</span></button>`;
+  }
+  function pageHeadCls() {
+    return settings.cycleEnabled === true ? 'page-head has-cycle' : 'page-head';
   }
 
   // ---- v31: 여성 주기 캘린더 Sheet ----
@@ -2488,7 +2479,7 @@
         <label class="chk-row" for="set-cycle-enabled">
           <div>
             <div style="font-size:14.5px;font-weight:650;">주기 캘린더 표시</div>
-            <div style="font-size:12px;color:var(--quiet);margin-top:2px;">생리 예정일·배란일·가임기 예상과 주기별 운동·식단 팁을 식단 탭에 표시</div>
+            <div style="font-size:12px;color:var(--quiet);margin-top:2px;">생리 예정일·배란일·가임기 예상과 주기별 운동·식단 팁을 상단 주기 버튼에서 표시</div>
           </div>
           <input type="checkbox" class="chk-box" id="set-cycle-enabled" ${settings.cycleEnabled === true ? 'checked' : ''}>
         </label>
@@ -2616,7 +2607,7 @@
         saveSettings();
         openSettingsSheet();
         renderApp();
-        showToast(settings.cycleEnabled ? '식단 탭에 주기 캘린더를 표시할게요' : '주기 캘린더 표시를 껐어요');
+        showToast(settings.cycleEnabled ? '상단 헤더에 주기 버튼을 표시할게요' : '주기 캘린더 표시를 껐어요');
       };
       const cycleOpenBtn = body.querySelector('#set-cycle-open');
       if (cycleOpenBtn) cycleOpenBtn.onclick = () => openCycleSheet();
@@ -3345,10 +3336,10 @@
     const recCards = renderRecCardsHtml();
 
     return `
-      <div class="page-head">
+      <div class="${pageHeadCls()}">
         <h1 class="page-title">운동 시작</h1>
         <div class="page-head-actions">
-          ${coachHeaderBtn()}
+          ${cycleHeaderBtn()}${coachHeaderBtn()}
           <button class="icon-btn" id="open-settings-btn" aria-label="설정">${glyph('settings')}</button>
         </div>
       </div>
@@ -3399,10 +3390,10 @@
   function renderHistoryTab() {
     if (!logs.length) {
       return `
-        <div class="page-head">
+        <div class="${pageHeadCls()}">
           <h1 class="page-title">기록</h1>
           <div class="page-head-actions">
-            ${coachHeaderBtn()}
+            ${cycleHeaderBtn()}${coachHeaderBtn()}
             <button class="icon-btn" id="hist-import-btn" aria-label="CSV 가져오기">${glyph('upload')}</button>
           </div>
         </div>
@@ -3444,10 +3435,10 @@
     }).join('');
 
     return `
-      <div class="page-head">
+      <div class="${pageHeadCls()}">
         <h1 class="page-title">기록 (${logs.length})</h1>
         <div class="page-head-actions">
-          ${coachHeaderBtn()}
+          ${cycleHeaderBtn()}${coachHeaderBtn()}
           <button class="icon-btn" id="open-settings-btn" aria-label="설정">${glyph('settings')}</button>
         </div>
       </div>
@@ -3515,10 +3506,10 @@
     ).join('');
 
     return `
-      <div class="page-head">
+      <div class="${pageHeadCls()}">
         <h1 class="page-title">운동 기구 (${allExercises().length})</h1>
         <div class="page-head-actions">
-          ${coachHeaderBtn()}
+          ${cycleHeaderBtn()}${coachHeaderBtn()}
           <button class="icon-btn primary" id="add-custom-btn" aria-label="직접 등록">${glyph('plus')}</button>
         </div>
       </div>
@@ -3571,10 +3562,10 @@
     const selPts = selHist.slice(-14).map(h => ({ date: h.date, val: h.max1RM || h.maxW }));
 
     return `
-      <div class="page-head">
+      <div class="${pageHeadCls()}">
         <h1 class="page-title">통계</h1>
         <div class="page-head-actions">
-          ${coachHeaderBtn()}
+          ${cycleHeaderBtn()}${coachHeaderBtn()}
           <button class="icon-btn" id="open-settings-btn" aria-label="설정">${glyph('settings')}</button>
         </div>
       </div>
@@ -6115,7 +6106,7 @@
         const txt = body.querySelector('#bp-cycle-hint-text');
         const btn = body.querySelector('#bp-cycle-btn');
         if (settings.cycleEnabled === true) {
-          if (txt) txt.innerHTML = '<b>주기 캘린더가 켜져 있어요.</b> 식단 탭에서 생리·배란·가임기와 컨디션 팁을 볼 수 있어요.';
+          if (txt) txt.innerHTML = '<b>주기 캘린더가 켜져 있어요.</b> 상단 주기 버튼에서 생리·배란·가임기와 컨디션 팁을 볼 수 있어요.';
           if (btn) btn.textContent = '주기 캘린더 열기';
         } else {
           if (txt) txt.innerHTML = '<b>여성 선택</b> — 주기 캘린더를 켜면 생리 예정일·배란일·가임기와 컨디션 팁을 볼 수 있어요.';
@@ -6194,7 +6185,7 @@
           settings.cycleEnabled = true;
           saveSettings();
           renderApp();
-          showToast('여성 선택 — 식단 탭에 주기 캘린더를 켰어요');
+          showToast('여성 선택 — 상단에 주기 버튼을 켰어요');
         }
         if (n > 0) updateCalcBox();
         return n;
@@ -6260,7 +6251,7 @@
           saveSettings();
           renderApp();
           updateCalcBox();
-          showToast('여성 선택 — 식단 탭에 주기 캘린더를 켰어요');
+          showToast('여성 선택 — 상단에 주기 버튼을 켰어요');
         }
       };
       const cycleHintBtn = body.querySelector('#bp-cycle-btn');
@@ -6270,7 +6261,7 @@
           saveSettings();
           renderApp();
           updateCalcBox();
-          showToast('식단 탭에 주기 캘린더를 표시할게요');
+          showToast('상단 헤더에 주기 버튼을 표시할게요');
         } else {
           openCycleSheet();
         }
@@ -6372,10 +6363,10 @@
     `;
 
     return `
-      <div class="page-head">
+      <div class="${pageHeadCls()}">
         <h1 class="page-title">식단</h1>
         <div class="page-head-actions">
-          ${coachHeaderBtn()}
+          ${cycleHeaderBtn()}${coachHeaderBtn()}
           <button class="icon-btn" id="open-settings-btn" aria-label="설정">${glyph('settings')}</button>
         </div>
       </div>
@@ -6388,7 +6379,6 @@
         </div>
         <button class="icon-btn fill" id="diet-next-day" style="width:36px;height:36px;" aria-label="다음 날짜">›</button>
       </div>
-      ${settings.cycleEnabled === true ? buildCyclePillHtml() : ''}
 
       <section class="hero-card diet-hero-card">
         <div class="diet-hero-top">
@@ -6901,6 +6891,8 @@
 
     const coachBtn = document.getElementById('open-coach-btn');
     if (coachBtn) coachBtn.onclick = openIronTeacherSheet;
+    const headerCycleBtn = document.getElementById('header-cycle-btn');
+    if (headerCycleBtn) headerCycleBtn.onclick = openCycleSheet;
 
     if (currentTab === 'start') {
       document.getElementById('start-empty-btn').onclick = () => startWorkout(getTimeOfDayWorkoutName(), [], null);
@@ -6992,8 +6984,6 @@
       document.getElementById('diet-next-day').onclick = () => { dietDate = shiftDateKey(dietDate, 1); renderApp(); };
       const dietCalBtn = document.getElementById('diet-cal-btn');
       if (dietCalBtn) dietCalBtn.onclick = openDietCalendarSheet;
-      const dietCycleBtn = document.getElementById('diet-cycle-btn');
-      if (dietCycleBtn) dietCycleBtn.onclick = openCycleSheet;
       document.getElementById('diet-goal-btn').onclick = openDietGoalSheet;
       const dietGoalCalcBtn = document.getElementById('diet-goal-calc-btn');
       if (dietGoalCalcBtn) dietGoalCalcBtn.onclick = openDietGoalSheet;

@@ -2409,29 +2409,33 @@ input:focus, select:focus, textarea:focus {
     --cycle-lav-ink: #C4B5FD;
   }
 }
-.cycle-entry-row { display: flex; justify-content: flex-end; margin: -4px 0 10px; }
-.cycle-pill {
+/* v32: 주기 캘린더 pill — 상단 헤더(아이언쌤 왼쪽) */
+.cycle-head-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 4px;
   height: 36px;
-  padding: 0 12px;
+  padding: 0 11px 0 8px;
   border-radius: 999px;
   background: var(--cycle-rose-soft);
   color: var(--cycle-rose-ink);
-  border: 1px solid rgb(244 114 182 / .28);
-  font-size: 12.5px;
-  font-weight: 750;
+  border: 1px solid rgb(244 114 182 / .40);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
-.cycle-pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cycle-rose); flex-shrink: 0; }
-.cycle-pill-phase {
-  font-size: 11px;
-  font-weight: 700;
-  opacity: .9;
-  padding-left: 6px;
-  border-left: 1px solid rgb(244 114 182 / .35);
+.cycle-head-pill .glyph { width: 15px; height: 15px; stroke-width: 2.1; }
+@media (max-width: 379px) {
+  .page-head.has-cycle { gap: 8px; }
+  .page-head.has-cycle .page-title { font-size: 18px; }
+  .page-head.has-cycle .page-head-actions { gap: 4px; }
+  .cycle-head-pill { height: 34px; padding: 0 9px 0 7px; font-size: 11px; gap: 3px; }
+  .cycle-head-pill .glyph { width: 14px; height: 14px; }
 }
-.cycle-pill-chev { font-size: 15px; font-weight: 700; opacity: .7; line-height: 1; }
 .cycle-calc-hint {
   display: flex;
   align-items: center;
