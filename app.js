@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 23;
-  const APP_VERSION_NAME = '1.1.21';
+  const APP_VERSION_CODE = 24;
+  const APP_VERSION_NAME = '1.1.22';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -25,7 +25,9 @@
   let loggerOpen = false;
   let elapsedTimer = null;
   let restTimer = null;
+  let restRaf = null;
   let restState = null; // { endAt, totalSec, exName }
+  let recDayState = {}; // v24: selected day per recommended routine card
   let wakeLockSentinel = null;
   let toastTimer = null;
   let toastFadeTimer = null;
@@ -825,7 +827,7 @@
     } catch {}
   }
 
-  function startWorkout(name, exIds, tplId) {
+  function startWorkout(name, exIds, tplId, opts) {
     if (activeWorkout) {
       loggerOpen = true;
       renderLogger();
@@ -833,9 +835,11 @@
       showToast('진행 중인 운동을 이어서 열었어요');
       return;
     }
-    const items = (exIds || []).map(id => {
+    const presetSets = (opts && Array.isArray(opts.sets)) ? opts.sets : null; // v24: recommended routine set scheme
+    const items = (exIds || []).map((id, exIdx) => {
       const prev = getPrevSets(id);
-      const numSets = prev.length ? Math.min(Math.max(prev.length, 3), 5) : 3;
+      const forcedSets = presetSets ? Number(presetSets[exIdx]) : 0;
+      const numSets = forcedSets > 0 ? forcedSets : (prev.length ? Math.min(Math.max(prev.length, 3), 5) : 3);
       const sets = [];
       for (let i = 0; i < numSets; i++) {
         // 이전 기록은 '이전' 열에만 표시한다. 현재 세트 입력값은 비워 두고 placeholder(0)만 보여 준다.
@@ -939,6 +943,51 @@
     if (document.visibilityState === 'visible') syncWakeLock();
   });
 
+  // v24: stop both the 1s-ish end check interval and the 60fps progress rAF.
+  function clearRestTick() {
+    if (restTimer) { clearInterval(restTimer); restTimer = null; }
+    if (restRaf) { cancelAnimationFrame(restRaf); restRaf = null; }
+  }
+
+  // v24: remaining fraction (0..1) of the current rest.
+  function restRemainingFraction() {
+    if (!restState) return 0;
+    const totalMs = Math.max(1, restState.totalSec * 1000);
+    return Math.min(1, Math.max(0, (restState.endAt - Date.now()) / totalMs));
+  }
+
+  // v24: paint the rest progress bars with transform:scaleX (compositor-friendly) and
+  // update the countdown text only when the second actually changes.
+  function paintRestUI() {
+    if (!restState) return;
+    const left = Math.max(0, Math.ceil((restState.endAt - Date.now()) / 1000));
+    const frac = restRemainingFraction().toFixed(5);
+    const label = fmtDuration(left);
+    const inlineProg = document.getElementById('inline-rest-prog');
+    if (inlineProg) inlineProg.style.transform = `scaleX(${frac})`;
+    const inlineTime = document.getElementById('inline-rest-time');
+    if (inlineTime && inlineTime.textContent !== label) inlineTime.textContent = label;
+    const topBar = document.getElementById('rest-bar');
+    if (topBar && !topBar.classList.contains('hidden')) {
+      const topProg = topBar.querySelector('.rest-progress');
+      if (topProg) topProg.style.transform = `scaleX(${frac})`;
+      const topTime = topBar.querySelector('.rest-time');
+      if (topTime && topTime.textContent !== label) topTime.textContent = label;
+    }
+  }
+
+  // v24: drive the rest bar smoothly every animation frame while the rest is running.
+  function startRestRaf() {
+    if (restRaf) return;
+    const step = () => {
+      restRaf = null;
+      if (!restState) return;
+      paintRestUI();
+      if (restState.endAt - Date.now() > 0) restRaf = requestAnimationFrame(step);
+    };
+    restRaf = requestAnimationFrame(step);
+  }
+
   function startRestTimer(seconds, exName, exIdx, setIdx) {
     const total = Math.max(10, Number(seconds) || settings.restSec || 90);
     restState = {
@@ -948,15 +997,16 @@
       exIdx: typeof exIdx === 'number' ? exIdx : null,
       setIdx: typeof setIdx === 'number' ? setIdx : null,
     };
-    clearInterval(restTimer);
+    clearRestTick();
     renderRestBar();
     syncActiveNotification();
+    startRestRaf();
     restTimer = setInterval(() => {
-      if (!restState) { clearInterval(restTimer); return; }
+      if (!restState) { clearRestTick(); return; }
       const left = Math.ceil((restState.endAt - Date.now()) / 1000);
       if (left <= 0) {
         restState = null;
-        clearInterval(restTimer);
+        clearRestTick();
         renderRestBar();
         if (loggerOpen) renderLogger();
         showToast('휴식 끝! 다음 세트 가볼까요?');
@@ -964,7 +1014,7 @@
         try { if (navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch {}
         syncActiveNotification({ alert: true, restFinished: true });
       } else {
-        renderRestBar();
+        paintRestUI();
       }
     }, 250);
   }
@@ -973,22 +1023,25 @@
     const el = document.getElementById('rest-bar');
     const inlineEl = document.getElementById('inline-rest-bar');
     if (!restState || !loggerOpen) {
+      if (restRaf) { cancelAnimationFrame(restRaf); restRaf = null; }
       if (el) el.classList.add('hidden');
       if (inlineEl) inlineEl.remove();
       return;
     }
     const left = Math.max(0, Math.ceil((restState.endAt - Date.now()) / 1000));
-    const pct = Math.min(100, Math.max(0, (left / restState.totalSec) * 100));
+    const frac = restRemainingFraction().toFixed(5);
     if (inlineEl) {
       if (el) el.classList.add('hidden');
       const t = document.getElementById('inline-rest-time');
       if (t) t.textContent = fmtDuration(left);
       const p = document.getElementById('inline-rest-prog');
-      if (p) p.style.width = `${pct}%`;
+      if (p) p.style.transform = `scaleX(${frac})`;
+      if (!restRaf) startRestRaf();
       return;
     }
     if (restState.exIdx != null && restState.setIdx != null) {
       if (el) el.classList.add('hidden');
+      if (!restRaf) startRestRaf();
       return;
     }
     if (!el) return;
@@ -1003,14 +1056,14 @@
         <button class="rest-btn" data-rest="+15">+15초</button>
         <button class="rest-btn skip" data-rest="skip">건너뛰기</button>
       </div>
-      <div class="rest-progress" style="width:${pct}%"></div>
+      <div class="rest-progress" style="transform:scaleX(${frac})"></div>
     `;
     el.querySelectorAll('[data-rest]').forEach(btn => {
       btn.onclick = () => {
         const act = btn.dataset.rest;
         if (act === 'skip') {
           restState = null;
-          clearInterval(restTimer);
+          clearRestTick();
           renderRestBar();
           syncActiveNotification();
         } else {
@@ -1018,10 +1071,12 @@
           restState.endAt = Math.max(Date.now() + 1000, restState.endAt + delta);
           restState.totalSec = Math.max(restState.totalSec, Math.ceil((restState.endAt - Date.now()) / 1000));
           renderRestBar();
+          paintRestUI();
           syncActiveNotification();
         }
       };
     });
+    if (!restRaf) startRestRaf();
   }
 
   function renderMiniBar() {
@@ -1126,7 +1181,7 @@
                 <button class="inline-rest-btn" data-irest="plus">+15초</button>
                 <button class="inline-rest-btn skip" data-irest="skip">건너뛰기</button>
               </div>
-              <div class="inline-rest-prog" id="inline-rest-prog" style="width:${pct}%"></div>
+              <div class="inline-rest-prog" id="inline-rest-prog" style="transform:scaleX(${(pct / 100).toFixed(4)})"></div>
             </div>
           ` : ''}
         `;
@@ -1375,7 +1430,7 @@
           if (delThis) delThis.onclick = () => {
             item.sets.splice(sIdx, 1);
             if (restState && restState.exIdx === exIdx && restState.setIdx === sIdx) {
-              restState = null; clearInterval(restTimer);
+              restState = null; clearRestTick();
               syncActiveNotification();
             }
             saveActive();
@@ -1416,6 +1471,18 @@
           };
         });
         row.querySelector('[data-act="done"]').onclick = () => {
+          // v24: 중량 또는 횟수가 0이거나 비어 있으면 완료 체크되지 않게 (해제는 언제나 허용)
+          if (!s.done) {
+            const wNum = parseFloat(s.w);
+            const rNum = parseFloat(s.r);
+            // time 모드는 r이 메모(텍스트)라 초 값(w)만 확인한다.
+            const badW = !Number.isFinite(wNum) || wNum <= 0;
+            const badR = isTime ? false : (!Number.isFinite(rNum) || rNum <= 0);
+            if (badW || badR) {
+              showToast('중량과 횟수를 입력해 주세요');
+              return;
+            }
+          }
           s.done = !s.done;
           // 빈 값은 이전 기록으로 채우지 않는다. 그대로 두면 완료 저장 시 0으로 처리된다.
           saveActive();
@@ -1434,7 +1501,7 @@
           if (s.done && settings.autoRest) {
             startRestTimer(getExRestSec(item.id), meta.ko, exIdx, sIdx);
           } else if (!s.done && restState && restState.exIdx === exIdx && restState.setIdx === sIdx) {
-            restState = null; clearInterval(restTimer);
+            restState = null; clearRestTick();
             syncActiveNotification();
           } else {
             syncActiveNotification();
@@ -1452,13 +1519,13 @@
             if (act === 'minus') {
               restState.endAt -= 15000;
               if (restState.endAt <= Date.now()) {
-                restState = null; clearInterval(restTimer); renderLogger(); syncActiveNotification(); return;
+                restState = null; clearRestTick(); renderLogger(); syncActiveNotification(); return;
               }
             } else if (act === 'plus') {
               restState.endAt += 15000;
               restState.totalSec = Math.max(restState.totalSec, Math.ceil((restState.endAt - Date.now()) / 1000));
             } else if (act === 'skip') {
-              restState = null; clearInterval(restTimer); renderLogger(); syncActiveNotification(); return;
+              restState = null; clearRestTick(); renderLogger(); syncActiveNotification(); return;
             }
             renderRestBar();
             syncActiveNotification();
@@ -1510,7 +1577,7 @@
         activeWorkout = null;
         loggerOpen = false;
         restState = null;
-        clearInterval(restTimer);
+        clearRestTick();
         saveActive();
         closeSheet();
         renderLogger();
@@ -1611,7 +1678,7 @@
         activeWorkout = null;
         loggerOpen = false;
         restState = null;
-        clearInterval(restTimer);
+        clearRestTick();
         saveActive();
         closeSheet();
         renderLogger();
@@ -2066,11 +2133,6 @@
         </label>
       </div>
       <hr class="setting-divider">
-      <div class="field" style="margin-bottom:0;">
-        <label>식단 목표</label>
-        <button class="btn block" id="set-diet-goal-btn">목표 칼로리 계산기</button>
-      </div>
-      <hr class="setting-divider">
       <div style="margin:0 0 8px;font-size:13.5px;font-weight:700;">AI 식단 분석 (Gemini API)</div>
       <p style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin:0 0 10px;">
         Google AI Studio 무료 API 키를 넣으면 음식 사진 촬영·등록 즉시 종류·양·칼로리·탄단지를 자동 분석해요. 키는 이 기기 안에만 저장됩니다.
@@ -2079,7 +2141,7 @@
         <label for="set-gemini-key">Gemini API 키</label>
         <div style="display:flex;gap:6px;">
           <input type="password" class="input" id="set-gemini-key" placeholder="AIza... 키 붙여넣기" value="${esc(settings.geminiKey || '')}" style="flex:1;">
-          <button class="btn" id="set-gemini-save" style="flex-shrink:0;">저장</button>
+          <button class="btn" id="set-gemini-save" style="flex-shrink:0;background:#ffffff;color:#101114;font-weight:700;">저장</button>
         </div>
       </div>
       <div class="field" style="margin-bottom:0;">
@@ -2184,7 +2246,6 @@
           showToast('세트 체크 시 짧게 진동할게요');
         } else showToast('세트 체크 진동을 껐어요');
       };
-      body.querySelector('#set-diet-goal-btn').onclick = openDietGoalSheet;
       body.querySelector('#set-gemini-save').onclick = () => {
         settings.geminiKey = body.querySelector('#set-gemini-key').value.trim();
         saveSettings();
@@ -2737,6 +2798,151 @@
     return { text: q[0], author: q[1] || '' };
   }
 
+  // ---- v24: Recommended popular routines ----
+  // Every exercise id below exists in window.BUILTIN_EXERCISES (exercises.js).
+  const RECOMMENDED_ROUTINES = [
+    {
+      id: 'rec_sl5x5',
+      title: 'StrongLifts 5×5',
+      tag: '5×5 스트렝스 · 주 3회',
+      days: [
+        {
+          key: 'a', label: 'A', routineName: 'A',
+          desc: '스쿼트·벤치·로우를 5세트×5회로. A/B 교대 3일, 세션마다 조금씩 무게를 올려요.',
+          exercises: ['lg_01', 'ch_01', 'bk_19'], sets: [5, 5, 5],
+        },
+        {
+          key: 'b', label: 'B', routineName: 'B',
+          desc: '스쿼트·오버헤드 프레스 5세트×5회, 데드리프트는 1세트×5회.',
+          exercises: ['lg_01', 'sh_01', 'lg_20'], sets: [5, 5, 1],
+        },
+      ],
+    },
+    {
+      id: 'rec_madcow',
+      title: '매드카우 5×5',
+      tag: '중급자 5×5 · 주 3회',
+      days: [
+        {
+          key: 'mon', label: '월 (헤비)', routineName: '월 (헤비)',
+          desc: '월요일 헤비 데이 · 스쿼트·벤치·로우를 웜업부터 5×5 피라미드로 올려요.',
+          exercises: ['lg_01', 'ch_01', 'bk_19'], sets: [5, 5, 5],
+        },
+        {
+          key: 'wed', label: '수 (라이트)', routineName: '수 (라이트)',
+          desc: '수요일 라이트 데이 · 스쿼트·오버헤드 프레스·데드리프트 5×5.',
+          exercises: ['lg_01', 'sh_01', 'lg_20'], sets: [5, 5, 5],
+        },
+        {
+          key: 'fri', label: '금 (헤비)', routineName: '금 (헤비)',
+          desc: '금요일 헤비 데이 · 월요일보다 무게를 더해 스쿼트·벤치·로우 5×5.',
+          exercises: ['lg_01', 'ch_01', 'bk_19'], sets: [5, 5, 5],
+        },
+      ],
+    },
+    {
+      id: 'rec_gvt',
+      title: 'GVT 10×10',
+      tag: '독일식 볼륨 · 10세트×10회',
+      days: [
+        {
+          key: 'main', label: '10×10',
+          desc: '같은 무게로 10세트×10회 · 휴식은 60~90초로 짧게. 가슴(벤치)과 등(랫풀다운).',
+          exercises: ['ch_01', 'bk_05'], sets: [10, 10],
+        },
+      ],
+    },
+    {
+      id: 'rec_ppl',
+      title: 'PPL 3분할',
+      tag: '3분할 · 주 6회 근비대 정석',
+      days: [
+        {
+          key: 'push', label: '밀기', routineName: '밀기 (Push)',
+          desc: '가슴·어깨·삼두 · 벤치 프레스, 오버헤드 프레스, 래터럴 레이즈, 트라이셉 푸시다운.',
+          exercises: ['ch_01', 'sh_01', 'sh_11', 'tr_01'], sets: [4, 3, 3, 3],
+        },
+        {
+          key: 'pull', label: '당기기', routineName: '당기기 (Pull)',
+          desc: '등·후면·이두 · 풀업, 바벨 로우, 시티드 로우, 페이스 풀, 이지바 컬.',
+          exercises: ['bk_01', 'bk_19', 'bk_26', 'sh_19', 'bi_02'], sets: [4, 4, 3, 3, 3],
+        },
+        {
+          key: 'legs', label: '하체', routineName: '하체 (Legs)',
+          desc: '하체·코어 · 스쿼트, 루마니안 데드리프트, 레그 프레스, 레그 익스텐션, 레그 컬.',
+          exercises: ['lg_01', 'lg_22', 'lg_10', 'lg_14', 'lg_17'], sets: [4, 4, 3, 3, 3],
+        },
+      ],
+    },
+    {
+      id: 'rec_fullbody',
+      title: '무분할 3일 기초',
+      tag: '무분할 · 주 3회 입문',
+      days: [
+        {
+          key: 'main', label: '전신',
+          desc: '입문·복귀용 전신 복합운동 · 주 3회, 각 3세트×8~12회로 가볍게 시작해요.',
+          exercises: ['lg_01', 'ch_01', 'bk_19', 'sh_03', 'lg_22'], sets: [3, 3, 3, 3, 3],
+        },
+      ],
+    },
+  ];
+
+  function recDayOf(rec) {
+    return rec.days.find(d => d.key === recDayState[rec.id]) || rec.days[0];
+  }
+  function recRoutineName(rec, day) {
+    return day.routineName ? `${rec.title} · ${day.routineName}` : rec.title;
+  }
+  function recExNamesHtml(day) {
+    return day.exercises.map(id => `<span class="rec-ex-chip">${esc((getEx(id) || {}).ko || id)}</span>`).join('');
+  }
+  function renderRecCardsHtml() {
+    return RECOMMENDED_ROUTINES.map(rec => {
+      const day = recDayOf(rec);
+      const rname = recRoutineName(rec, day);
+      const exists = templates.some(t => t.name === rname);
+      const daysHtml = rec.days.length > 1 ? `
+        <div class="rec-days" role="tablist" aria-label="${esc(rec.title)} 일자 선택">
+          ${rec.days.map(d => `<button class="rec-day-chip ${d.key === day.key ? 'active' : ''}" data-rec-day="${d.key}" role="tab" aria-selected="${d.key === day.key ? 'true' : 'false'}">${esc(d.label)}</button>`).join('')}
+        </div>` : '';
+      return `
+        <div class="rec-card" data-rec-card="${rec.id}">
+          <div class="rec-head">
+            <h3 class="rec-title">${esc(rec.title)}</h3>
+            <span class="rec-tag">${esc(rec.tag)}</span>
+          </div>
+          ${daysHtml}
+          <div class="rec-desc">${esc(day.desc)}</div>
+          <div class="rec-ex-list">${recExNamesHtml(day)}</div>
+          <div class="rec-actions">
+            <button class="rec-add-btn ${exists ? 'added' : ''}" data-rec-add="${rec.id}">${exists ? '✓ 내 루틴에 있음' : '내 루틴에 추가'}</button>
+            <button class="rec-start-btn" data-rec-start="${rec.id}">${glyph('play', 'glyph-sm')} 바로 시작</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+  function updateRecCardDom(card, rec) {
+    const day = recDayOf(rec);
+    const rname = recRoutineName(rec, day);
+    const exists = templates.some(t => t.name === rname);
+    card.querySelectorAll('[data-rec-day]').forEach(chip => {
+      const on = chip.dataset.recDay === day.key;
+      chip.classList.toggle('active', on);
+      chip.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const descEl = card.querySelector('.rec-desc');
+    if (descEl) descEl.textContent = day.desc;
+    const listEl = card.querySelector('.rec-ex-list');
+    if (listEl) listEl.innerHTML = recExNamesHtml(day);
+    const addBtn = card.querySelector('[data-rec-add]');
+    if (addBtn) {
+      addBtn.classList.toggle('added', exists);
+      addBtn.textContent = exists ? '✓ 내 루틴에 있음' : '내 루틴에 추가';
+    }
+  }
+
   function renderStartTab() {
     const wk = getWeekStats();
     const totalEx = allExercises().length;
@@ -2758,6 +2964,7 @@
         </div>
       `;
     }).join('');
+    const recCards = renderRecCardsHtml();
 
     return `
       <div class="page-head">
@@ -2802,6 +3009,12 @@
         <button class="sec-action" id="new-tpl-btn">+ 루틴 만들기</button>
       </div>
       <div class="tpl-grid">${tplCards}</div>
+
+      <div class="sec-head" style="margin-top:22px;">
+        <h2 class="sec-title">추천 루틴</h2>
+        <span class="rec-count">대중적인 프로그램 ${RECOMMENDED_ROUTINES.length}개</span>
+      </div>
+      <div class="rec-grid">${recCards}</div>
     `;
   }
 
@@ -4629,6 +4842,15 @@
 
       <h2 class="sec-title" style="margin:6px 2px 10px;">오늘 기록 (${dayMeals.length}끼)</h2>
       ${mealsHtml}
+
+      <button class="diet-goal-calc-card" id="diet-goal-calc-btn">
+        <span class="diet-goal-calc-icon">${glyph('calc')}</span>
+        <span class="diet-goal-calc-main">
+          <span class="diet-goal-calc-title">목표 칼로리 계산기</span>
+          <span class="diet-goal-calc-sub">키·체중·활동량으로 하루 목표 칼로리와 탄단지 계산</span>
+        </span>
+        <span class="diet-goal-calc-chev">›</span>
+      </button>
     `;
   }
 
@@ -5038,6 +5260,40 @@
           if (tpl) openTemplateEditor(tpl);
         };
       });
+      // v24: recommended routines — day chips, add to my routines, start right away
+      app.querySelectorAll('[data-rec-day]').forEach(chip => {
+        chip.onclick = () => {
+          const card = chip.closest('[data-rec-card]');
+          if (!card) return;
+          const rec = RECOMMENDED_ROUTINES.find(r => r.id === card.dataset.recCard);
+          if (!rec) return;
+          recDayState[rec.id] = chip.dataset.recDay;
+          updateRecCardDom(card, rec);
+        };
+      });
+      app.querySelectorAll('[data-rec-add]').forEach(b => {
+        b.onclick = () => {
+          const rec = RECOMMENDED_ROUTINES.find(r => r.id === b.dataset.recAdd);
+          if (!rec) return;
+          const day = recDayOf(rec);
+          const rname = recRoutineName(rec, day);
+          if (templates.some(t => t.name === rname)) {
+            showToast('이미 내 루틴에 있어요');
+            return;
+          }
+          saveTemplate({ id: uid('tpl_'), name: rname, exercises: day.exercises.slice(), order: templates.length });
+          renderApp();
+          showToast(`"${rname}" 루틴을 내 루틴에 추가했어요`);
+        };
+      });
+      app.querySelectorAll('[data-rec-start]').forEach(b => {
+        b.onclick = () => {
+          const rec = RECOMMENDED_ROUTINES.find(r => r.id === b.dataset.recStart);
+          if (!rec) return;
+          const day = recDayOf(rec);
+          startWorkout(recRoutineName(rec, day), day.exercises, null, { sets: day.sets });
+        };
+      });
     } else if (currentTab === 'history') {
       const imp1 = document.getElementById('hist-import-btn');
       if (imp1) imp1.onclick = () => document.getElementById('csv-file-input').click();
@@ -5080,6 +5336,8 @@
       const dietCalBtn = document.getElementById('diet-cal-btn');
       if (dietCalBtn) dietCalBtn.onclick = openDietCalendarSheet;
       document.getElementById('diet-goal-btn').onclick = openDietGoalSheet;
+      const dietGoalCalcBtn = document.getElementById('diet-goal-calc-btn');
+      if (dietGoalCalcBtn) dietGoalCalcBtn.onclick = openDietGoalSheet;
       document.getElementById('diet-cam-btn').onclick = () => document.getElementById('diet-cam-input').click();
       document.getElementById('diet-gal-btn').onclick = () => document.getElementById('diet-gal-input').click();
       document.getElementById('diet-manual-btn').onclick = () => openDietManualDraft('');

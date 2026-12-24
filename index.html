@@ -776,9 +776,13 @@ input:focus, select:focus, textarea:focus {
   position: absolute;
   left: 0;
   bottom: 0;
+  width: 100%;
   height: 3px;
   background: var(--accent);
-  transition: width .22s linear;
+  transform-origin: left center;
+  transform: scaleX(1);
+  will-change: transform;
+  pointer-events: none;
 }
 .set-type-popover {
   position: fixed;
@@ -933,6 +937,7 @@ input:focus, select:focus, textarea:focus {
   justify-content: space-between;
   gap: 10px;
   box-shadow: var(--sheet-shadow);
+  overflow: hidden;
 }
 .rest-time {
   font-size: 22px;
@@ -943,10 +948,14 @@ input:focus, select:focus, textarea:focus {
   position: absolute;
   left: 0;
   bottom: 0;
+  width: 100%;
   height: 3px;
   background: #4DA3FF;
-  border-radius: 0 0 18px 18px;
-  transition: width 250ms linear;
+  border-radius: 0;
+  transform-origin: left center;
+  transform: scaleX(1);
+  will-change: transform;
+  pointer-events: none;
 }
 .rest-btn {
   min-height: 34px;
@@ -1905,6 +1914,103 @@ input:focus, select:focus, textarea:focus {
 .cal-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
 .cal-legend .lg-has { background: var(--orange-soft); box-shadow: inset 0 0 0 1.5px var(--orange); }
 .cal-legend .lg-none { background: var(--fill); }
+/* ---- v24: Recommended routines ---- */
+.rec-count { font-size: 11.5px; font-weight: 600; color: var(--quiet); }
+.rec-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 560px) { .rec-grid { grid-template-columns: 1fr 1fr; } }
+.rec-card {
+  background: var(--card);
+  border-radius: 18px;
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.rec-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.rec-title { margin: 0; font-size: 15px; font-weight: 750; line-height: 1.3; }
+.rec-tag {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 4px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.rec-days { display: flex; flex-wrap: wrap; gap: 5px; }
+.rec-day-chip {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.rec-day-chip.active { background: var(--key); color: var(--on-key); }
+.rec-desc { font-size: 12px; color: var(--quiet); line-height: 1.45; }
+.rec-ex-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.rec-ex-chip {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--fill);
+  padding: 4px 8px;
+  border-radius: 8px;
+  line-height: 1.3;
+}
+.rec-actions { display: flex; gap: 6px; margin-top: 2px; }
+.rec-add-btn, .rec-start-btn {
+  flex: 1;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.rec-add-btn { background: var(--fill); color: var(--text); }
+.rec-add-btn.added { color: var(--quiet); }
+.rec-start-btn { background: var(--accent-soft); color: var(--accent); }
+
+/* ---- v24: Diet goal calculator card (bottom of diet tab) ---- */
+.diet-goal-calc-card {
+  width: 100%;
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--card);
+  border-radius: 18px;
+  padding: 15px 16px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.diet-goal-calc-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.diet-goal-calc-main { flex: 1; min-width: 0; display: block; }
+.diet-goal-calc-title { display: block; font-size: 14.5px; font-weight: 750; }
+.diet-goal-calc-sub { display: block; font-size: 12px; color: var(--quiet); margin-top: 2px; line-height: 1.4; }
+.diet-goal-calc-chev { color: var(--faint); font-size: 20px; font-weight: 600; flex-shrink: 0; }
 </style>
 </head>
 <body>
@@ -1929,6 +2035,7 @@ input:focus, select:focus, textarea:focus {
     <symbol id="glyph-star" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></symbol>
     <symbol id="glyph-chart-bar" viewBox="0 0 24 24"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></symbol>
     <symbol id="glyph-dumbbell" viewBox="0 0 24 24"><path d="M6.5 6.5v11"/><path d="M17.5 6.5v11"/><path d="M3 9.5v5"/><path d="M21 9.5v5"/><path d="M6.5 12h11"/></symbol>
+    <symbol id="glyph-calc" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M8 7.5h8"/><path d="M8.5 12h1M12 12h1M15.5 12h1M8.5 16h1M12 16h1M15.5 16h1"/></symbol>
   </defs>
 </svg>
 
