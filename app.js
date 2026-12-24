@@ -1477,7 +1477,7 @@
             const rNum = parseFloat(s.r);
             // time 모드는 r이 메모(텍스트)라 초 값(w)만 확인한다.
             const badW = !Number.isFinite(wNum) || wNum <= 0;
-            const badR = isTime ? false : (!Number.isFinite(rNum) || rNum <= 0);
+            const badR = meta.mode === 'time' ? false : (!Number.isFinite(rNum) || rNum <= 0);
             if (badW || badR) {
               showToast('중량과 횟수를 입력해 주세요');
               return;
