@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 27;
-  const APP_VERSION_NAME = '1.1.25';
+  const APP_VERSION_CODE = 28;
+  const APP_VERSION_NAME = '1.1.26';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -4161,6 +4161,17 @@
   function openBarcodeScanSheetUI(itemIdx, draft, opts) {
     const options = opts || {};
     const nativeMode = !!options.native;
+    const standalone = !!options.standalone || !draft;
+    let sbProduct = null;
+    let sbCode = '';
+    let sbMealType = '';
+    let sbAddingType = false;
+    const ensureMealTypes = () => {
+      if (!Array.isArray(settings.mealTypes) || !settings.mealTypes.length) {
+        settings.mealTypes = DEFAULT_MEAL_TYPES.slice();
+      }
+      return settings.mealTypes;
+    };
     let stream = null;
     let scanTimer = null;
     let closed = false;
@@ -4192,6 +4203,7 @@
       stopCamera();
       document.removeEventListener('keydown', onKey);
       window.__ironlogSheetCustomClose = null;
+      if (standalone) { closeSheet(); return; }
       openDietReviewSheet(draft);
     };
     openSheet('바코드 검색', `
@@ -4210,6 +4222,7 @@
         <button type="button" class="btn primary block bc-rescan-btn" id="bc-rescan-btn" style="display:none;">다시 스캔하기</button>
       </div>
       <div class="bc-results" id="bc-results"></div>
+      <div class="bc-add-panel" id="bc-add-panel"></div>
     `, (body) => {
       const wrapEl = body.querySelector('#bc-video-wrap');
       const statusEl = body.querySelector('#bc-status');
@@ -4218,6 +4231,7 @@
       const noteEl = body.querySelector('#bc-note');
       const resultsEl = body.querySelector('#bc-results');
       const rescanBtn = body.querySelector('#bc-rescan-btn');
+      const addPanel = body.querySelector('#bc-add-panel');
       const DEFAULT_NOTE = '바코드 줄에 카메라를 맞추면 자동으로 인식해요. 카메라를 쓸 수 없을 때는 번호를 직접 입력해 주세요.';
       if (nativeMode && wrapEl) wrapEl.style.display = 'none';
       const showRescan = () => { if (rescanBtn) rescanBtn.style.display = ''; };
@@ -4243,6 +4257,148 @@
         showToast(c.source ? `${it.name} 영양정보를 불러왔어요 · ${c.source}` : `${it.name} 영양정보를 불러왔어요`);
       };
 
+      const doRescan = () => {
+        if (closed) return;
+        if (nativeMode) { launchNativeBarcodeScan(itemIdx, draft, { standalone }); return; }
+        hideRescan();
+        noteEl.className = 'bc-note';
+        noteEl.textContent = DEFAULT_NOTE;
+        manualInput.value = '';
+        resultsEl.innerHTML = '';
+        if (addPanel) addPanel.innerHTML = '';
+        sbProduct = null;
+        sbCode = '';
+        sbAddingType = false;
+        looking = false;
+        lookupBtn.disabled = false;
+        if (wrapEl) wrapEl.style.display = '';
+        if (lastScannedCode) lastScannedAt = Date.now();
+        wrapEl.classList.remove('off');
+        statusEl.textContent = '카메라를 준비하고 있어요…';
+        startCamera();
+      };
+
+      const drawStandalonePanel = () => {
+        if (!addPanel) return;
+        if (!sbProduct) { addPanel.innerHTML = ''; return; }
+        const p = sbProduct;
+        const types = ensureMealTypes();
+        if (!sbMealType || !types.includes(sbMealType)) sbMealType = types[0];
+        addPanel.innerHTML = `
+          <div class="bc-product-card">
+            <div class="bc-product-top">
+              <div class="bc-product-name">${esc(p.name)}</div>
+              <div class="bc-product-kcal">${fmtVol(p.kcal)} <span>kcal</span></div>
+            </div>
+            <div class="bc-product-sub">${esc(p.serving || '1회 제공량')} 기준</div>
+            <div class="bc-product-pills">
+              <span class="bc-nut-pill">${fmtVol(p.kcal)} kcal</span>
+              <span class="bc-nut-pill c">탄 ${fmtNum(p.carbs)}g</span>
+              <span class="bc-nut-pill p">단 ${fmtNum(p.protein)}g</span>
+              <span class="bc-nut-pill f">지 ${fmtNum(p.fat)}g</span>
+            </div>
+            ${p.source ? `<div class="bc-product-src">${esc(p.source)}</div>` : ''}
+          </div>
+          <div class="bc-add-section">
+            <div class="bc-add-label">식사 구분</div>
+            <div class="bc-mtype-list">
+              ${types.map(t => `<button type="button" class="chip in-sheet bc-mtype-chip ${sbMealType === t ? 'active' : ''}" data-bc-mtype="${esc(t)}">${esc(t)}</button>`).join('')}
+              <button type="button" class="chip in-sheet bc-mtype-plus" id="bc-mtype-plus" aria-label="식사 구분 추가">+</button>
+            </div>
+            ${sbAddingType ? `
+              <div class="bc-mtype-add-row">
+                <input type="text" class="input bc-mtype-input" id="bc-mtype-input" placeholder="예: 야식, 운동 후" maxlength="12">
+                <button type="button" class="btn primary" id="bc-mtype-add">추가</button>
+                <button type="button" class="btn" id="bc-mtype-cancel">취소</button>
+              </div>
+            ` : ''}
+          </div>
+          <button type="button" class="btn block bc-add-submit" id="bc-add-submit">식단에 추가하기</button>
+          <button type="button" class="btn block bc-rescan-secondary" id="bc-rescan-btn-2">다시 스캔하기</button>
+        `;
+        addPanel.querySelectorAll('[data-bc-mtype]').forEach(b => {
+          b.onclick = () => {
+            sbMealType = b.dataset.bcMtype;
+            sbAddingType = false;
+            drawStandalonePanel();
+          };
+        });
+        const plusBtn = addPanel.querySelector('#bc-mtype-plus');
+        if (plusBtn) plusBtn.onclick = () => {
+          sbAddingType = !sbAddingType;
+          drawStandalonePanel();
+          if (sbAddingType) setTimeout(() => { const el = addPanel.querySelector('#bc-mtype-input'); if (el) el.focus(); }, 30);
+        };
+        const cancelBtn = addPanel.querySelector('#bc-mtype-cancel');
+        if (cancelBtn) cancelBtn.onclick = () => { sbAddingType = false; drawStandalonePanel(); };
+        const addBtn = addPanel.querySelector('#bc-mtype-add');
+        if (addBtn) {
+          const doAddType = () => {
+            const inp = addPanel.querySelector('#bc-mtype-input');
+            const val = (inp && inp.value || '').trim();
+            if (!val) { showToast('추가할 식사 구분 이름을 입력해 주세요'); return; }
+            const arr = ensureMealTypes();
+            if (!arr.includes(val)) {
+              arr.push(val);
+              settings.mealTypes = arr;
+              saveSettings();
+            }
+            sbMealType = val;
+            sbAddingType = false;
+            drawStandalonePanel();
+            showToast(`"${val}" 구분을 추가했어요!`);
+          };
+          addBtn.onclick = doAddType;
+          const inp = addPanel.querySelector('#bc-mtype-input');
+          if (inp) inp.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); doAddType(); } };
+        }
+        const submitBtn = addPanel.querySelector('#bc-add-submit');
+        if (submitBtn) submitBtn.onclick = () => {
+          const item = {
+            name: sbProduct.name || '바코드 식품',
+            amount: sbProduct.serving || '1회 제공량',
+            kcal: Math.max(0, Math.round(Number(sbProduct.kcal) || 0)),
+            carbs: Math.max(0, Math.round((Number(sbProduct.carbs) || 0) * 10) / 10),
+            protein: Math.max(0, Math.round((Number(sbProduct.protein) || 0) * 10) / 10),
+            fat: Math.max(0, Math.round((Number(sbProduct.fat) || 0) * 10) / 10),
+          };
+          const types2 = ensureMealTypes();
+          const mealType = types2.includes(sbMealType) ? sbMealType : (types2[0] || '간식');
+          const now = new Date();
+          saveDietLog({
+            id: uid('diet_'),
+            dateKey: dietDate,
+            timeStr: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+            mealType,
+            mealName: item.name,
+            note: sbProduct.source ? `바코드 ${sbCode} · ${sbProduct.source}` : `바코드 ${sbCode}`,
+            photo: '',
+            items: [item],
+            createdAt: Date.now(),
+          });
+          closeBarcode();
+          renderApp();
+          showToast(`${mealType}에 ${item.name} 추가했어요`);
+        };
+        const rescan2 = addPanel.querySelector('#bc-rescan-btn-2');
+        if (rescan2) rescan2.onclick = () => doRescan();
+      };
+
+      const showStandaloneResult = (c, code) => {
+        sbProduct = c;
+        sbCode = code;
+        const types = ensureMealTypes();
+        const byHour = mealTypeByHour(new Date().getHours());
+        if (!sbMealType || !types.includes(sbMealType)) sbMealType = types.includes(byHour) ? byHour : types[0];
+        sbAddingType = false;
+        hideRescan();
+        resultsEl.innerHTML = '';
+        if (wrapEl) wrapEl.style.display = 'none';
+        noteEl.className = 'bc-note ok';
+        noteEl.textContent = `바코드(${code}) 조회 성공 · 식사 구분을 고르고 식단에 추가하세요`;
+        drawStandalonePanel();
+      };
+
       const runLookup = async (rawCode) => {
         const code = String(rawCode == null ? manualInput.value : rawCode).replace(/\D/g, '');
         if (!code) {
@@ -4263,6 +4419,8 @@
         lookupBtn.disabled = true;
         hideRescan();
         resultsEl.innerHTML = '';
+        if (addPanel) addPanel.innerHTML = '';
+        sbProduct = null;
         noteEl.className = 'bc-note';
         noteEl.innerHTML = `<span class="dr-search-spinner" style="display:inline-block;vertical-align:-2px;margin-right:6px;"></span>바코드(${esc(code)}) 정보를 찾고 있어요…`;
         stopCamera();
@@ -4270,9 +4428,14 @@
         looking = false;
         if (closed) return;
         lookupBtn.disabled = false;
-        if (out.results && out.results.length === 1) { applyCandidate(out.results[0]); return; }
+        if (out.results && out.results.length === 1) {
+          if (standalone) { showStandaloneResult(out.results[0], code); return; }
+          applyCandidate(out.results[0]); return;
+        }
         if (out.results && out.results.length > 1) {
-          noteEl.textContent = `바코드(${code}) 후보 ${out.results.length}개 · 탭해서 적용`;
+          noteEl.textContent = standalone
+            ? `바코드(${code}) 후보 ${out.results.length}개 · 탭해서 선택`
+            : `바코드(${code}) 후보 ${out.results.length}개 · 탭해서 적용`;
           resultsEl.innerHTML = out.results.map((c, ci) => `
             <button type="button" class="dr-search-result" data-bc-pick="${ci}">
               <div class="dr-sr-top"><span class="dr-sr-name">${esc(c.name)}</span><span class="dr-sr-kcal">${fmtVol(c.kcal)} kcal</span></div>
@@ -4281,7 +4444,11 @@
             </button>
           `).join('');
           resultsEl.querySelectorAll('[data-bc-pick]').forEach(b => {
-            b.onclick = () => applyCandidate(out.results[Number(b.dataset.bcPick)]);
+            b.onclick = () => {
+              const c = out.results[Number(b.dataset.bcPick)];
+              if (standalone) showStandaloneResult(c, code);
+              else applyCandidate(c);
+            };
           });
           return;
         }
@@ -4293,21 +4460,7 @@
       };
 
       lookupBtn.onclick = () => runLookup();
-      if (rescanBtn) rescanBtn.onclick = () => {
-        if (nativeMode) { launchNativeBarcodeScan(itemIdx, draft); return; }
-        hideRescan();
-        noteEl.className = 'bc-note';
-        noteEl.textContent = DEFAULT_NOTE;
-        manualInput.value = '';
-        resultsEl.innerHTML = '';
-        looking = false;
-        lookupBtn.disabled = false;
-        // 실패한 같은 바코드는 2초만 무시하고, 새/고친 바코드는 바로 인식되게 재시작
-        if (lastScannedCode) lastScannedAt = Date.now();
-        wrapEl.classList.remove('off');
-        statusEl.textContent = '카메라를 준비하고 있어요…';
-        startCamera();
-      };
+      if (rescanBtn) rescanBtn.onclick = doRescan;
       manualInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); runLookup(); }
       });
@@ -4428,15 +4581,16 @@
       const ctx = nativeBarcodeCtx;
       if (!ctx) return;
       const code = sanitizeBarcodeDigits(raw);
+      const baseOpts = { native: true, standalone: !!ctx.standalone };
       if (code.length < 6 || code.length > 14) {
         openBarcodeScanSheetUI(ctx.itemIdx, ctx.draft, {
-          native: true,
+          ...baseOpts,
           code: code || String(raw == null ? '' : raw),
           initialError: '바코드 번호를 정확히 읽지 못했어요. 다시 스캔하거나 번호를 직접 입력해 주세요 (숫자 8~14자리)',
         });
         return;
       }
-      openBarcodeScanSheetUI(ctx.itemIdx, ctx.draft, { native: true, code, autoLookup: true });
+      openBarcodeScanSheetUI(ctx.itemIdx, ctx.draft, { ...baseOpts, code, autoLookup: true });
     };
     window.__onNativeBarcodeCanceled = () => {
       // 사용자가 네이티브 스캐너를 닫음 — 열려 있는 시트는 그대로 둔다
@@ -4445,27 +4599,30 @@
       const ctx = nativeBarcodeCtx;
       if (!ctx) return;
       showToast('네이티브 스캐너를 열 수 없어요. 카메라 바코드 스캔으로 전환할게요');
-      openBarcodeScanSheetUI(ctx.itemIdx, ctx.draft, { native: false });
+      openBarcodeScanSheetUI(ctx.itemIdx, ctx.draft, { native: false, standalone: !!ctx.standalone });
     };
   }
 
-  function launchNativeBarcodeScan(itemIdx, draft) {
-    nativeBarcodeCtx = { itemIdx, draft };
+  function launchNativeBarcodeScan(itemIdx, draft, opts) {
+    const standalone = !!(opts && opts.standalone) || !draft;
+    nativeBarcodeCtx = { itemIdx, draft, standalone };
     installNativeBarcodeCallbacks();
     try {
       window.IronlogNative.startNativeBarcodeScan();
     } catch (err) {
       showToast('네이티브 스캐너를 열 수 없어요. 카메라 바코드 스캔으로 전환할게요');
-      openBarcodeScanSheetUI(itemIdx, draft, { native: false });
+      openBarcodeScanSheetUI(itemIdx, draft, { native: false, standalone });
     }
   }
 
-  function openBarcodeScanSheet(itemIdx, draft) {
+  function openBarcodeScanSheet(itemIdx, draft, opts) {
+    const options = Object.assign({}, opts || {});
+    if (!draft) options.standalone = true;
     if (hasNativeBarcodeScanner()) {
-      launchNativeBarcodeScan(itemIdx, draft);
+      launchNativeBarcodeScan(itemIdx, draft, options);
       return;
     }
-    openBarcodeScanSheetUI(itemIdx, draft, { native: false });
+    openBarcodeScanSheetUI(itemIdx, draft, Object.assign({ native: false }, options));
   }
 
   async function analyzeFoodPhotoWithGemini(base64Data, mimeType) {
@@ -4663,7 +4820,6 @@
               <div style="display:flex;gap:6px;align-items:center;">
                 <input type="text" class="input" style="padding:7px 9px;font-size:13.5px;flex:1.2;min-width:0;" data-f="name" data-i="${i}" placeholder="음식명 입력 후 🔍" value="${esc(it.name)}">
                 <button type="button" class="dr-search-btn" data-search-item="${i}" aria-label="영양정보 검색" title="공식 영양정보 검색">${glyph('search', 'glyph-sm')}</button>
-                <button type="button" class="dr-search-btn dr-barcode-btn" data-barcode-item="${i}" aria-label="바코드로 검색" title="바코드로 검색">${glyph('barcode', 'glyph-sm')}</button>
                 <input type="text" class="input" style="padding:7px 9px;font-size:12.5px;flex:0.8;min-width:0;" data-f="amount" data-i="${i}" placeholder="양 (예: 150g)" value="${esc(it.amount)}">
                 ${draft.items.length > 1 ? `<button class="icon-btn fill" style="width:30px;height:30px;flex-shrink:0;" data-del-item="${i}" aria-label="항목 삭제">×</button>` : ''}
               </div>
@@ -4967,9 +5123,6 @@
         };
         body.querySelectorAll('[data-search-item]').forEach(btn => {
           btn.onclick = () => runFoodSearch(Number(btn.dataset.searchItem));
-        });
-        body.querySelectorAll('[data-barcode-item]').forEach(btn => {
-          btn.onclick = () => openBarcodeScanSheet(Number(btn.dataset.barcodeItem), draft);
         });
         body.querySelectorAll('[data-f="name"]').forEach(inp => {
           inp.addEventListener('keydown', (e) => {
@@ -5323,6 +5476,7 @@
         <div class="diet-action-row">
           <button class="btn primary block" id="diet-cam-btn">사진 촬영</button>
           <button class="btn accent block" id="diet-gal-btn">사진 등록</button>
+          <button class="btn diet-barcode-btn block" id="diet-barcode-btn" aria-label="바코드로 검색" title="바코드로 검색">${glyph('barcode', 'glyph-sm')}바코드</button>
         </div>
         <button class="btn block" id="diet-manual-btn" style="margin-top:8px;">+ 직접 입력하기</button>
         ${hasKey ? '' : `
@@ -5896,6 +6050,8 @@
       if (dietGoalCalcBtn) dietGoalCalcBtn.onclick = openDietGoalSheet;
       document.getElementById('diet-cam-btn').onclick = () => document.getElementById('diet-cam-input').click();
       document.getElementById('diet-gal-btn').onclick = () => document.getElementById('diet-gal-input').click();
+      const dietBarcodeBtn = document.getElementById('diet-barcode-btn');
+      if (dietBarcodeBtn) dietBarcodeBtn.onclick = () => openBarcodeScanSheet(null, null, { standalone: true });
       document.getElementById('diet-manual-btn').onclick = () => openDietManualDraft('');
       const kb = document.getElementById('diet-key-banner');
       if (kb) kb.onclick = () => openDietKeyHelpSheet('');

@@ -1,6 +1,6 @@
 {
-  "versionCode": 27,
-  "versionName": "1.1.25",
+  "versionCode": 28,
+  "versionName": "1.1.26",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "Android 네이티브 Google ML Kit 바코드 스캐너 탑재(자동 초점·손전등·고속 인식)"
+  "notes": "식단 메인 바코드 버튼 이동, 바코드 조회 결과 식사 구분 선택·생성 후 바로 추가"
 }

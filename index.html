@@ -1260,8 +1260,25 @@ input:focus, select:focus, textarea:focus {
 
 .diet-action-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+}
+.diet-action-row .btn {
+  padding: 0 8px;
+  font-size: 13.5px;
+  gap: 4px;
+  white-space: nowrap;
+  min-width: 0;
+}
+.btn.diet-barcode-btn {
+  background: linear-gradient(135deg, #0E2A23 0%, #154034 55%, #1C5644 100%);
+  color: #E9FFF6;
+  border: 1px solid rgb(110 231 183 / .45);
+}
+.btn.diet-barcode-btn .glyph { width: 15px; height: 15px; color: #6EE7B7; }
+@media (max-width: 380px) {
+  .diet-action-row { gap: 6px; }
+  .diet-action-row .btn { padding: 0 4px; }
 }
 .diet-key-banner {
   display: flex;
@@ -1967,6 +1984,63 @@ input:focus, select:focus, textarea:focus {
 .bc-note.err { color: var(--red); }
 .bc-results { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .bc-rescan-btn { min-height: 44px; padding: 10px 14px; font-size: 13.5px; border-radius: 12px; margin-top: 2px; }
+
+/* ---- v28: 바코드 조회 결과 카드 + 식사 구분 선택 후 바로 식단 추가 ---- */
+.bc-note.ok { color: var(--green); }
+.bc-add-panel { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.bc-add-panel:empty { display: none; }
+.bc-product-card {
+  background: linear-gradient(135deg, #0E2A23 0%, #154034 55%, #1C5644 100%);
+  border: 1px solid rgb(110 231 183 / .32);
+  border-radius: 14px;
+  padding: 14px;
+  color: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.bc-product-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.bc-product-name { font-size: 16px; font-weight: 800; line-height: 1.3; min-width: 0; word-break: keep-all; }
+.bc-product-kcal { font-size: 17px; font-weight: 800; color: #6EE7B7; white-space: nowrap; flex-shrink: 0; }
+.bc-product-kcal span { font-size: 12px; font-weight: 600; opacity: .8; }
+.bc-product-sub { font-size: 12px; color: rgb(255 255 255 / .72); font-weight: 600; }
+.bc-product-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.bc-nut-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / .1);
+  color: rgb(255 255 255 / .92);
+}
+.bc-nut-pill.c { color: #93C5FD; }
+.bc-nut-pill.p { color: #FDBA74; }
+.bc-nut-pill.f { color: #FCD34D; }
+.bc-product-src { font-size: 11px; color: rgb(255 255 255 / .58); font-weight: 600; }
+.bc-add-label { font-size: 12.5px; font-weight: 750; color: var(--quiet); margin-bottom: 6px; }
+.bc-mtype-list { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.bc-mtype-plus { padding: 0 12px; font-weight: 800; font-size: 16px; }
+.bc-mtype-add-row { display: flex; gap: 6px; margin-top: 8px; }
+.bc-mtype-input { flex: 1; min-width: 0; padding: 8px 10px; font-size: 13.5px; }
+.bc-mtype-add-row .btn { padding: 0 14px; min-height: 38px; flex-shrink: 0; }
+.bc-add-submit {
+  min-height: 48px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 800;
+  background: linear-gradient(135deg, #0E2A23 0%, #154034 55%, #1C5644 100%);
+  color: #FFFFFF;
+  border: 1px solid rgb(110 231 183 / .55);
+  box-shadow: 0 4px 14px rgb(14 42 35 / .28);
+}
+.bc-rescan-secondary {
+  min-height: 40px;
+  font-size: 13px;
+  border-radius: 12px;
+  color: var(--quiet);
+  background: transparent;
+  border: 1px solid var(--line);
+}
 
 /* ---- v23: Diet calendar ---- */
 .diet-date-center { display: flex; align-items: center; gap: 6px; flex: 1; justify-content: center; min-width: 0; }
