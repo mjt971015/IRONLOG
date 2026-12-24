@@ -2775,6 +2775,31 @@ input:focus, select:focus, textarea:focus {
 .cy-lg-ovul { background: var(--card); box-shadow: inset 0 0 0 2px var(--cycle-amber); }
 .cy-lg-today { background: var(--card); box-shadow: inset 0 0 0 2px var(--text); }
 .cy-disclaimer { margin: 12px 2px 4px; font-size: 11px; line-height: 1.5; color: var(--faint); text-align: center; }
+/* v41: 식단 기록 카드 기본 정렬·길게 눌러 순서 변경 */
+.diet-order-hint { font-size: 11px; color: var(--quiet); font-weight: 600; white-space: nowrap; flex-shrink: 0; }
+.diet-meal-list { display: flex; flex-direction: column; }
+.meal-card {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  transition: transform .12s ease, box-shadow .12s ease, outline-color .12s ease, opacity .12s ease;
+}
+.meal-card img { -webkit-user-drag: none; }
+.meal-card.is-dragging {
+  transform: scale(1.03);
+  outline: 2px solid #EA580C;
+  outline-offset: 1px;
+  box-shadow: 0 10px 26px rgb(234 88 12 / .35);
+  opacity: .97;
+  z-index: 20;
+  position: relative;
+  touch-action: none;
+  transition: none;
+}
+@media (prefers-color-scheme: dark) {
+  .meal-card.is-dragging { outline-color: #FB923C; box-shadow: 0 10px 26px rgb(251 146 60 / .32); }
+}
+body.diet-meal-dragging { user-select: none; -webkit-user-select: none; }
 </style>
 </head>
 <body>

@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 40;
-  const APP_VERSION_NAME = '1.1.38';
+  const APP_VERSION_CODE = 41;
+  const APP_VERSION_NAME = '1.1.39';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -62,6 +62,7 @@
     dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
     mealTypes: ['아침', '점심', '저녁', '간식'],
     customMealTypes: [],
+    dietCardOrder: {},
   };
   let customExercises = [];
   let favSet = new Set();
@@ -510,6 +511,7 @@
       dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
       mealTypes: DEFAULT_MEAL_TYPES.slice(),
       customMealTypes: [],
+      dietCardOrder: {},
     };
     const sRaw = localStorage.getItem(KEY_SETTINGS);
     if (sRaw) {
@@ -523,6 +525,7 @@
         if (!settings.exSort || (!EX_SORT_LABELS[settings.exSort] && settings.exSort !== 'auto')) settings.exSort = 'auto';
         settings.dietGoals = Object.assign({ kcal: 2400, carbs: 280, protein: 160, fat: 70 }, parsed.dietGoals || {});
         if (!Array.isArray(settings.customMealTypes)) settings.customMealTypes = [];
+        if (!settings.dietCardOrder || typeof settings.dietCardOrder !== 'object' || Array.isArray(settings.dietCardOrder)) settings.dietCardOrder = {};
         if (!Array.isArray(settings.mealTypes) || !settings.mealTypes.length) {
           settings.mealTypes = DEFAULT_MEAL_TYPES.concat(settings.customMealTypes.filter(t => t && !DEFAULT_MEAL_TYPES.includes(t)));
         }
@@ -6974,8 +6977,187 @@
     }, { key: 'dietgoal', reopen: () => openDietGoalSheet() });
   }
 
+  // ---- v41: 식단 기록 기본 정렬(아침→점심→저녁→간식) + 길게 눌러 순서 변경 ----
+  function dietMealTypeOrder() {
+    return (Array.isArray(settings.mealTypes) && settings.mealTypes.length) ? settings.mealTypes : DEFAULT_MEAL_TYPES;
+  }
+  function compareDietMealsDefault(a, b) {
+    const types = dietMealTypeOrder();
+    const ai = types.indexOf(a.mealType);
+    const bi = types.indexOf(b.mealType);
+    const ar = ai < 0 ? 9999 : ai;
+    const br = bi < 0 ? 9999 : bi;
+    if (ar !== br) return ar - br;
+    const ac = Number(a.createdAt) || 0;
+    const bc = Number(b.createdAt) || 0;
+    if (ac !== bc) return ac - bc;
+    return String(a.id || '').localeCompare(String(b.id || ''));
+  }
+  function getDietDayMealsSorted(dateKey) {
+    const dayMeals = dietLogs.filter(m => m && m.dateKey === dateKey);
+    dayMeals.sort(compareDietMealsDefault);
+    const orderMap = settings.dietCardOrder;
+    const manual = (orderMap && typeof orderMap === 'object' && Array.isArray(orderMap[dateKey])) ? orderMap[dateKey] : null;
+    if (manual && manual.length) {
+      const pos = {};
+      manual.forEach((id, i) => { if (id != null && pos[id] === undefined) pos[id] = i; });
+      dayMeals.sort((a, b) => {
+        const pa = pos[a.id];
+        const pb = pos[b.id];
+        const av = pa === undefined ? Infinity : pa;
+        const bv = pb === undefined ? Infinity : pb;
+        if (av !== bv) return av < bv ? -1 : 1;
+        return compareDietMealsDefault(a, b);
+      });
+    }
+    return dayMeals;
+  }
+  function saveDietCardOrder(dateKey, orderedIds) {
+    if (!settings.dietCardOrder || typeof settings.dietCardOrder !== 'object' || Array.isArray(settings.dietCardOrder)) settings.dietCardOrder = {};
+    settings.dietCardOrder[dateKey] = orderedIds.slice();
+    saveSettings();
+  }
+  function wireDietMealCards(app) {
+    const list = app.querySelector('#diet-meal-list');
+    if (!list) return;
+    const cards = Array.from(list.querySelectorAll('.meal-card[data-diet-id]'));
+    const canDrag = cards.length > 1;
+    let dragCard = null;
+    let holdTimer = null;
+    let dragging = false;
+    let suppressClick = false;
+    let startX = 0, startY = 0;
+    let initialOrder = [];
+    let lastTouchTime = 0;
+
+    const clearHold = () => {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    };
+    const beginDrag = (card, x, y) => {
+      startX = x; startY = y;
+      clearHold();
+      dragging = false;
+      dragCard = card;
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        if (dragCard !== card) return;
+        dragging = true;
+        suppressClick = true;
+        initialOrder = Array.from(list.querySelectorAll('.meal-card[data-diet-id]')).map(el => el.dataset.dietId);
+        card.classList.add('is-dragging');
+        document.body.classList.add('diet-meal-dragging');
+        try { if (navigator.vibrate) navigator.vibrate(18); } catch {}
+      }, 380);
+    };
+    const cardAtY = (y) => {
+      for (let i = 0; i < cards.length; i++) {
+        const el = cards[i];
+        if (el === dragCard) continue;
+        const r = el.getBoundingClientRect();
+        if (y >= r.top - 5 && y <= r.bottom + 5) return el;
+      }
+      return null;
+    };
+    const updateDrag = (y) => {
+      if (!dragging || !dragCard) return;
+      const over = cardAtY(y);
+      if (!over) return;
+      const r = over.getBoundingClientRect();
+      const after = y > r.top + r.height / 2;
+      if (after) {
+        if (over.nextElementSibling !== dragCard) over.after(dragCard);
+      } else if (over.previousElementSibling !== dragCard) {
+        over.before(dragCard);
+      }
+    };
+    const finishDrag = () => {
+      clearHold();
+      if (!dragging) { dragCard = null; return; }
+      const card = dragCard;
+      dragging = false;
+      dragCard = null;
+      if (card) card.classList.remove('is-dragging');
+      document.body.classList.remove('diet-meal-dragging');
+      const ids = Array.from(list.querySelectorAll('.meal-card[data-diet-id]')).map(el => el.dataset.dietId);
+      if (ids.length && ids.join('|') !== initialOrder.join('|')) {
+        saveDietCardOrder(dietDate, ids);
+      }
+    };
+
+    cards.forEach(card => {
+      card.onclick = (e) => {
+        if (suppressClick) {
+          suppressClick = false;
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        const entry = dietLogs.find(x => x.id === card.dataset.dietId);
+        if (entry) openDietReviewSheet(JSON.parse(JSON.stringify(entry)));
+      };
+      card.addEventListener('dragstart', (e) => e.preventDefault());
+      card.addEventListener('contextmenu', (e) => e.preventDefault());
+      if (!canDrag) return;
+
+      // 터치: 380ms 길게 누르기 → 드래그. 시작 전 세로 8px 이상 움직이면 즉시 취소(평소 스크롤 유지)
+      card.addEventListener('touchstart', (e) => {
+        lastTouchTime = Date.now();
+        suppressClick = false;
+        if (e.touches && e.touches.length > 1) { clearHold(); dragCard = null; return; }
+        const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
+        if (!t) return;
+        beginDrag(card, t.clientX, t.clientY);
+      }, { passive: true });
+      card.addEventListener('touchmove', (e) => {
+        if (!e.touches || !e.touches.length) return;
+        const t = e.touches[0];
+        if (!dragging) {
+          if (holdTimer !== null && Math.abs(t.clientY - startY) >= 8) {
+            clearHold();
+            dragCard = null;
+          }
+          return;
+        }
+        if (e.cancelable) e.preventDefault();
+        updateDrag(t.clientY);
+      }, { passive: false });
+      card.addEventListener('touchend', (e) => {
+        lastTouchTime = Date.now();
+        // v41: 길게 누름/드래그 뒤 따라오는 합성 클릭(ghost click) 차단
+        if (suppressClick && e.cancelable) e.preventDefault();
+        finishDrag();
+      }, { passive: false });
+      card.addEventListener('touchcancel', () => { lastTouchTime = Date.now(); finishDrag(); });
+
+      // 마우스: mousedown/move/up
+      card.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        if (suppressClick && Date.now() - lastTouchTime < 600) return; // 길게 누름 뒤 합성 마우스 이벤트(ghost)는 무시
+        suppressClick = false;
+        beginDrag(card, e.clientX, e.clientY);
+        const onMove = (ev) => {
+          if (!dragging) {
+            if (holdTimer !== null && Math.abs(ev.clientY - startY) >= 8) {
+              clearHold();
+              dragCard = null;
+            }
+            return;
+          }
+          ev.preventDefault();
+          updateDrag(ev.clientY);
+        };
+        const onUp = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          finishDrag();
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      });
+    });
+  }
   function renderDietTab() {
-    const dayMeals = dietLogs.filter(m => m.dateKey === dietDate);
+    const dayMeals = getDietDayMealsSorted(dietDate);
     const dayTotals = dayMeals.reduce((acc, m) => {
       const t = calcMealTotals(m.items);
       return {
@@ -7104,8 +7286,11 @@
         ` : `<div style="font-size:12.5px;color:var(--quiet);line-height:1.5;">식단을 기록·확인할 때 <b>자주 먹는 식단에 저장</b>을 누르면, 여기서 버튼 한 번으로 바로 추가할 수 있어요.</div>`}
       </div>
 
-      <h2 class="sec-title" style="margin:6px 2px 10px;">오늘 기록 (${dayMeals.length}끼)</h2>
-      ${mealsHtml}
+      <div class="sec-head" style="margin:6px 2px 10px;">
+        <h2 class="sec-title">오늘 기록 (${dayMeals.length}끼)</h2>
+        ${dayMeals.length > 1 ? `<span class="diet-order-hint">길게 눌러 순서 변경</span>` : ''}
+      </div>
+      <div id="diet-meal-list" class="diet-meal-list">${mealsHtml}</div>
 
       <button class="diet-goal-calc-card" id="diet-goal-calc-btn">
         <span class="diet-goal-calc-icon">${glyph('calc')}</span>
@@ -7695,12 +7880,7 @@
           });
         };
       });
-      app.querySelectorAll('[data-diet-id]').forEach(b => {
-        b.onclick = () => {
-          const entry = dietLogs.find(x => x.id === b.dataset.dietId);
-          if (entry) openDietReviewSheet(JSON.parse(JSON.stringify(entry)));
-        };
-      });
+      wireDietMealCards(app);
     } else if (currentTab === 'stats') {
       const exSearch = document.getElementById('stat-ex-search');
       if (exSearch) {

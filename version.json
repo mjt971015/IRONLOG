@@ -1,6 +1,6 @@
 {
-  "versionCode": 40,
-  "versionName": "1.1.38",
+  "versionCode": 41,
+  "versionName": "1.1.39",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "기본정보 라벨 주황 배경 제거·주황 글씨 스타일 개선"
+  "notes": "식단 기록 아침·점심·저녁·간식 기본 정렬 + 길게 눌러 드래그 순서 변경"
 }
