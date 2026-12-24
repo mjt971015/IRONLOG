@@ -924,6 +924,44 @@
     return null;
   }
 
+  // v24: best e1RM of an exercise among workouts strictly older than beforeTs
+  // (mirrors getExerciseHistory's max1RM used when a workout is finished).
+  function getPriorExerciseBest1RM(exId, beforeTs, excludeId) {
+    let max1RM = 0;
+    logs.forEach(l => {
+      if (l.id === excludeId) return;
+      const ts = l.endedAt || l.startedAt || 0;
+      if (ts >= beforeTs) return;
+      (l.exercises || []).forEach(ex => {
+        if (ex.id !== exId) return;
+        (ex.sets || []).forEach(s => {
+          const rm = calc1RM(s.w, s.r);
+          if (rm > max1RM) max1RM = rm;
+        });
+      });
+    });
+    return max1RM;
+  }
+
+  // v24: index of the set that was the PR set for this exercise in a saved workout.
+  // A saved isPr flag wins; otherwise recompute against older workouts so existing
+  // history (e.g. Strong CSV imports) lights up its PR set too.
+  function getExercisePRSetIdx(log, ex, logTs) {
+    const sets = ex.sets || [];
+    const savedIdx = sets.findIndex(s => s.isPr === true);
+    if (savedIdx >= 0) return savedIdx;
+    const prevBest = getPriorExerciseBest1RM(ex.id, logTs, log.id);
+    if (!(prevBest > 0)) return -1;
+    let bestIdx = -1, bestRm = 0;
+    sets.forEach((s, i) => {
+      if (s.type === 'W') return;
+      const rm = calc1RM(s.w, s.r);
+      if (rm > bestRm + 0.05) { bestRm = rm; bestIdx = i; }
+    });
+    if (bestIdx >= 0 && bestRm > prevBest) return bestIdx;
+    return -1;
+  }
+
   async function syncWakeLock() {
     const want = !!(activeWorkout && loggerOpen && settings.keepAwake !== false);
     if (!('wakeLock' in navigator)) return;
@@ -1605,15 +1643,20 @@
     completed.forEach(ex => {
       const prevHist = getExerciseHistory(ex.id);
       const prevBest1RM = prevHist.reduce((m, h) => Math.max(m, h.max1RM), 0);
-      let curBest = 0;
-      ex.sets.forEach(s => {
+      let curBest = 0, curBestIdx = -1;
+      ex.sets.forEach((s, i) => {
         sets++;
         if (s.type !== 'W') {
           vol += (Number(s.w) || 0) * (Number(s.r) || 0);
-          curBest = Math.max(curBest, calc1RM(s.w, s.r));
+          const rm = calc1RM(s.w, s.r);
+          if (rm > curBest) { curBest = rm; curBestIdx = i; }
         }
       });
-      if (prevBest1RM > 0 && curBest > prevBest1RM) prs++;
+      if (prevBest1RM > 0 && curBest > prevBest1RM) {
+        prs++;
+        // v24: remember which set broke the record so the history detail can badge it
+        if (curBestIdx >= 0) ex.sets[curBestIdx].isPr = true;
+      }
     });
 
     openSheet('운동 완료', `
@@ -2031,17 +2074,28 @@
     const log = logs.find(l => l.id === logId);
     if (!log) return;
     const stats = calcLogVolume(log);
+    const logTs = log.endedAt || log.startedAt || 0;
     const bodyItems = (log.exercises || []).map(ex => {
       const meta = getEx(ex.id) || { ko: ex.id, equip: 'other' };
-      const lines = (ex.sets || []).map((s, i) => `
-        <div style="display:flex;justify-content:space-between;font-size:13px;padding:3px 0;">
-          <span style="color:var(--quiet);">${s.type === 'W' ? '웜업' : (s.type === 'D' ? '드롭' : (s.type === 'F' ? '실패' : (i + 1) + '세트'))}</span>
-          <strong>${s.w || 0}${settings.unit} × ${s.r || 0}회</strong>
+      // v24: badge the exact PR set (saved isPr flag or recomputed vs older workouts)
+      const prIdx = getExercisePRSetIdx(log, ex, logTs);
+      const lines = (ex.sets || []).map((s, i) => {
+        const isPr = i === prIdx;
+        return `
+        <div class="hdet-set ${isPr ? 'is-pr' : ''}">
+          <span class="hdet-set-label">${s.type === 'W' ? '웜업' : (s.type === 'D' ? '드롭' : (s.type === 'F' ? '실패' : (i + 1) + '세트'))}</span>
+          <span class="hdet-set-right">
+            ${isPr ? `<span class="hdet-pr-pill">🏆 PR</span>` : ''}
+            <strong>${s.w || 0}${settings.unit} × ${s.r || 0}회</strong>
+          </span>
         </div>
-      `).join('');
+      `;
+      }).join('');
       return `
         <div style="background:var(--fill);border-radius:14px;padding:12px 14px;margin-bottom:8px;">
-          <div style="font-size:14.5px;font-weight:700;margin-bottom:4px;">${esc(meta.ko)}</div>
+          <div style="display:flex;align-items:center;gap:6px;font-size:14.5px;font-weight:700;margin-bottom:4px;">
+            <span>${esc(meta.ko)}</span>${prIdx >= 0 ? `<span class="tag amber hdet-ex-pr">🏆 PR</span>` : ''}
+          </div>
           ${ex.note ? `<div style="font-size:12px;color:var(--quiet);margin-bottom:6px;">${esc(ex.note)}</div>` : ''}
           ${lines}
         </div>

@@ -1965,7 +1965,7 @@ input:focus, select:focus, textarea:focus {
   border-radius: 8px;
   line-height: 1.3;
 }
-.rec-actions { display: flex; gap: 6px; margin-top: 2px; }
+.rec-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 2px; }
 .rec-add-btn, .rec-start-btn {
   flex: 1;
   min-height: 36px;
@@ -2011,6 +2011,25 @@ input:focus, select:focus, textarea:focus {
 .diet-goal-calc-title { display: block; font-size: 14.5px; font-weight: 750; }
 .diet-goal-calc-sub { display: block; font-size: 12px; color: var(--quiet); margin-top: 2px; line-height: 1.4; }
 .diet-goal-calc-chev { color: var(--faint); font-size: 20px; font-weight: 600; flex-shrink: 0; }
+/* ---- v24: History detail PR set badge ---- */
+.hdet-set { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; padding: 3px 0; }
+.hdet-set-label { color: var(--quiet); }
+.hdet-set-right { display: inline-flex; align-items: center; gap: 6px; }
+.hdet-pr-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.4;
+  color: var(--amber);
+  background: var(--amber-soft);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.hdet-set.is-pr strong { color: var(--amber); }
+.hdet-ex-pr { font-size: 10.5px; font-weight: 800; padding: 2px 7px; flex-shrink: 0; }
 </style>
 </head>
 <body>
