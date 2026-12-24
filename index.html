@@ -1472,6 +1472,108 @@ input:focus, select:focus, textarea:focus {
   font-weight: 700;
   color: var(--quiet);
 }
+/* ---- v37: 목표 체지방률 반영 요약 + 현재 내 몸/목표 카드 ---- */
+.calc-result-bf {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 750;
+  color: #15803D;
+  background: rgb(22 163 74 / .10);
+  border: 1px solid rgb(22 163 74 / .25);
+  border-radius: 8px;
+  padding: 5px 8px;
+  line-height: 1.4;
+}
+@media (prefers-color-scheme: dark) {
+  .calc-result-bf { color: #4ADE80; background: rgb(34 197 94 / .13); border-color: rgb(74 222 128 / .30); }
+}
+.calc-result-notice {
+  margin-top: 6px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--quiet);
+  line-height: 1.4;
+}
+.bp-card {
+  background: var(--fill);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+.bp-card-goal {
+  background: var(--orange-soft);
+  border-color: rgb(234 88 12 / .38);
+}
+@media (prefers-color-scheme: dark) {
+  .bp-card-goal { border-color: rgb(251 146 60 / .42); }
+}
+.bp-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+.bp-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.bp-card-title::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--quiet);
+  flex-shrink: 0;
+}
+.bp-card-goal .bp-card-title { color: var(--orange); }
+.bp-card-goal .bp-card-title::before { background: var(--orange); }
+.bp-card-sub {
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--quiet);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.bp-card .input,
+.bp-card .select {
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.bp-card .calc-week-chip {
+  background: var(--card);
+  border-color: var(--line);
+}
+.bp-card .calc-week-chip.active {
+  background: var(--key);
+  color: var(--on-key);
+  border-color: transparent;
+}
+.calc-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.calc-grid-3 .input {
+  padding: 0 10px;
+  font-size: 14.5px;
+}
+.calc-grid-2 input[type="number"]::-webkit-outer-spin-button,
+.calc-grid-2 input[type="number"]::-webkit-inner-spin-button,
+.calc-grid-3 input[type="number"]::-webkit-outer-spin-button,
+.calc-grid-3 input[type="number"]::-webkit-inner-spin-button,
+.calc-weeks-input::-webkit-outer-spin-button,
+.calc-weeks-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .calc-result-warn {
   margin-top: 6px;
   font-size: 11.5px;
@@ -1498,15 +1600,28 @@ input:focus, select:focus, textarea:focus {
   gap: 6px;
   align-items: center;
 }
+.weeks-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .calc-week-chip {
   min-height: 32px;
   padding: 0 10px;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 750;
+  white-space: nowrap;
   background: var(--fill);
   color: var(--quiet);
   border: 1px solid transparent;
+}
+@media (max-width: 400px) {
+  .calc-weeks-row { gap: 5px; }
+  .calc-week-chip { padding: 0 8px; font-size: 11.5px; }
+  .calc-weeks-input { width: 58px; padding: 6px 6px; }
 }
 .calc-week-chip.active {
   background: var(--key);

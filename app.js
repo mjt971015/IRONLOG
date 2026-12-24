@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 36;
-  const APP_VERSION_NAME = '1.1.34';
+  const APP_VERSION_CODE = 37;
+  const APP_VERSION_NAME = '1.1.35';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -6237,14 +6237,19 @@
     const age = Number(p.age) || 28;
     const smm = Number(p.smm) || 0;
     const bf = Number(p.bodyFatPct) || 0;
-    const tbf = Number(p.targetBodyFatPct) || 0;
-    const tw = Number(p.targetWeight) || w;
+    const tbfRaw = Number(p.targetBodyFatPct) || 0;
+    const hasTw = Number(p.targetWeight) > 0;
+    const tw = hasTw ? Number(p.targetWeight) : w;
     const tsmm = Number(p.targetSmm) || 0;
     const act = Number(p.activity) || 1.55;
-    if (w <= 0 || h <= 0) return null;
+    const inbodyBmr = Number(p.inbodyBmr) || 0;
+    if (w <= 0) return null;
+    // 키 없이도 체지방률·골격근량·InBody BMR이 있으면 추정/실측 BMR로 계산 가능
+    if (h <= 0 && inbodyBmr <= 0 && smm <= 0 && bf <= 0) return null;
+    // v37: 목표 체지방률은 3~60% 범위로 보정해서 계산
+    const tbf = tbfRaw > 0 ? Math.min(60, Math.max(3, tbfRaw)) : 0;
 
     // 기초대사량: InBody 실측값이 있으면 그대로 사용, 없으면 키·체중·골격근량·체지방률로 추정
-    const inbodyBmr = Number(p.inbodyBmr) || 0;
     let bmr = 0;
     let method = 'Mifflin-St Jeor (키·체중 기준)';
     if (inbodyBmr > 0) {
@@ -6266,6 +6271,47 @@
     const ds = smm > 0 && tsmm > 0 ? tsmm - smm : 0;
     const dbf = bf > 0 && tbf > 0 ? tbf - bf : 0;
 
+    // ---- v37: 목표 체지방률 기반 에너지 밸런스 ----
+    let bfDriven = false;
+    let bfSummary = '';
+    let bfNote = '';
+    let bfNotice = '';
+    let fatDeltaKg = 0;
+    let leanDeltaKg = 0;
+    let totalEnergyDelta = null;
+    if (bf > 0 && bf < 100 && tbf > 0 && Math.abs(tbf - bf) >= 0.05) {
+      bfDriven = true;
+      const curFatKg = w * (bf / 100);
+      const curLeanKg = w - curFatKg;
+      if (hasTw) {
+        // 목표 체중 + 목표 체지방률: 지방 변화는 7700 kcal/kg, 제지방 변화는 2500 kcal/kg로 반영
+        const tgtFatKg = tw * (tbf / 100);
+        const tgtLeanKg = tw - tgtFatKg;
+        fatDeltaKg = tgtFatKg - curFatKg;
+        leanDeltaKg = tgtLeanKg - curLeanKg;
+        totalEnergyDelta = fatDeltaKg * 7700 + leanDeltaKg * 2500;
+      } else {
+        // 목표 체중 미입력: 제지방량 유지 가정 → 목표 체지방률에 맞는 체중 도출
+        const impliedTargetWeight = curLeanKg / (1 - tbf / 100);
+        const tgtFatKg = impliedTargetWeight * (tbf / 100);
+        fatDeltaKg = tgtFatKg - curFatKg;
+        leanDeltaKg = 0;
+        totalEnergyDelta = fatDeltaKg * 7700;
+      }
+      const fatSign = fatDeltaKg > 0 ? '+' : (fatDeltaKg < 0 ? '-' : '');
+      const fatAbs = Math.abs(fatDeltaKg).toFixed(1);
+      bfSummary = `체지방률 ${bf.toFixed(1)}% → ${tbf.toFixed(1)}% 반영 (지방 ${fatSign}${fatAbs}kg 기준)`;
+      if (tbf > 40 || tbf < 5) {
+        bfNote = `목표 체지방률 ${tbf}%는 일반적인 범위(5~40%)를 벗어나요 — 수치를 다시 확인해 주세요`;
+      } else if (leanDeltaKg <= -2) {
+        bfNote = `목표 조합상 제지방 ${Math.abs(leanDeltaKg).toFixed(1)}kg 감소로 계산돼요 — 목표 체중·체지방률을 확인해 보세요`;
+      }
+    } else if (tbf > 0 && bf <= 0) {
+      bfNotice = '현재 체지방률을 함께 입력하면 목표 체지방률이 계산에 반영돼요';
+    } else if (tbfRaw > 0 && (tbfRaw > 40 || tbfRaw < 5) && bf > 0) {
+      bfNote = `목표 체지방률 ${tbfRaw}%는 일반적인 범위(5~40%)를 벗어나요 — 수치를 다시 확인해 주세요`;
+    }
+
     // 목표 모드 + 권장 기간(주)
     let modeKey = 'maintain';
     let modeLabel = '유지';
@@ -6273,7 +6319,20 @@
     let paceNote = '(유지 기준)';
     let massDeltaKg = 0; // 기간에 나눠 달성할 몸무게(지방량) 변화 kg
     let fixedDailyDelta = null;
-    if (dw <= -0.5 && ds >= 0.3) {
+    if (bfDriven) {
+      const equivKg = totalEnergyDelta / 7700;
+      if (equivKg <= -0.1) {
+        if (leanDeltaKg >= 0.3) { modeKey = 'recomp_cut'; modeLabel = '린매스/리컴프 (감량+근육)'; }
+        else { modeKey = 'cut'; modeLabel = '체지방 감량'; }
+        recWeeks = Math.ceil(Math.abs(equivKg) / 0.5); paceNote = '(주당 -0.5kg 기준)';
+      } else if (equivKg >= 0.1) {
+        modeKey = 'gain';
+        modeLabel = leanDeltaKg >= 0.3 ? '근성장/증량' : '체지방 증가';
+        recWeeks = Math.ceil(equivKg / 0.25); paceNote = '(주당 +0.25kg 기준)';
+      } else {
+        modeKey = 'maintain'; modeLabel = '유지'; recWeeks = 12; paceNote = '(유지 기준)';
+      }
+    } else if (dw <= -0.5 && ds >= 0.3) {
       modeKey = 'recomp_cut'; modeLabel = '린매스/리컴프 (감량+근육)';
       recWeeks = Math.ceil(-dw / 0.5); paceNote = '(주당 -0.5kg 기준)'; massDeltaKg = dw;
     } else if (dw <= -0.5) {
@@ -6299,7 +6358,8 @@
     const weeks = (customWeeks >= 1) ? Math.min(104, customWeeks) : recWeeks;
 
     let dailyDelta = 0;
-    if (fixedDailyDelta != null) dailyDelta = fixedDailyDelta;
+    if (bfDriven) dailyDelta = totalEnergyDelta / (weeks * 7);
+    else if (fixedDailyDelta != null) dailyDelta = fixedDailyDelta;
     else if (massDeltaKg !== 0) dailyDelta = (massDeltaKg * 7700) / (weeks * 7);
     const kgPerWeek = (dailyDelta * 7) / 7700;
     const rawKcal = tdee + dailyDelta;
@@ -6328,6 +6388,8 @@
       method, modeLabel, modeKey, delta: Math.round(dailyDelta),
       recWeeks, weeks, kgPerWeek, dailyDelta: Math.round(dailyDelta), paceNote, warn,
       bmrIsInbody: inbodyBmr > 0,
+      bfDriven, bfSummary, bfNote, bfNotice,
+      fatDeltaKg, leanDeltaKg, targetBodyFatPctUsed: tbf,
     };
   }
 
@@ -6345,12 +6407,15 @@
       <div style="font-size:11px;font-weight:750;color:var(--quiet);">권장 하루 칼로리</div>
       <div class="calc-result-kcal">하루 ${fmtVol(c.kcal)} kcal</div>
       <div style="font-size:12.5px;color:var(--quiet);margin-top:4px;line-height:1.5;">${bmrLine} · 유지 ${fmtVol(c.tdee)} kcal</div>
+      ${c.bfSummary ? `<div class="calc-result-bf">${esc(c.bfSummary)}</div>` : ''}
       <div class="calc-result-period">
         <span>예상 기간: <b>${c.recWeeks}주 권장</b> ${esc(c.paceNote)}</span>
         <span class="calc-period-pill">적용 ${c.weeks}주</span>
       </div>
       <div class="calc-result-change">예상 변화: 주당 ${kgSign}${kgAbs} kg · 하루 ${sign}${fmtVol(Math.abs(d))} kcal</div>
+      ${c.bfNotice ? `<div class="calc-result-notice">${esc(c.bfNotice)}</div>` : ''}
       ${c.warn ? `<div class="calc-result-warn">${esc(c.warn)}</div>` : ''}
+      ${c.bfNote ? `<div class="calc-result-warn">${esc(c.bfNote)}</div>` : ''}
       <div class="calc-macro-pills">
         <span class="tag blue">탄수화물 ${c.carbs}g · ${c.carbsPct}%</span>
         <span class="tag orange">단백질 ${c.protein}g · ${c.proteinPct}%</span>
@@ -6401,35 +6466,48 @@
         <span class="cycle-calc-hint-text" id="bp-cycle-hint-text"></span>
         <button type="button" class="btn" id="bp-cycle-btn"></button>
       </div>
-      <div class="calc-grid-2">
-        <div class="field" style="margin-bottom:8px;"><label>키 (cm)</label><input type="number" step="0.1" class="input" id="bp-h" placeholder="예: 178" value="${esc(p.height)}"></div>
-        <div class="field" style="margin-bottom:8px;"><label>현재 체중 (kg)</label><input type="number" step="0.1" class="input" id="bp-w" placeholder="예: 76" value="${esc(p.weight)}"></div>
-      </div>
-      <div class="field" style="margin-bottom:8px;"><label>현재 골격근량 (kg, 선택)</label><input type="number" step="0.1" class="input" id="bp-smm" placeholder="예: 35" value="${esc(p.smm)}"></div>
-      <div class="calc-grid-2">
-        <div class="field" style="margin-bottom:8px;"><label>목표 체중 (kg)</label><input type="number" step="0.1" class="input" id="bp-tw" placeholder="예: 72" value="${esc(p.targetWeight)}"></div>
-        <div class="field" style="margin-bottom:8px;"><label>목표 골격근량 (선택)</label><input type="number" step="0.1" class="input" id="bp-tsmm" placeholder="예: 36" value="${esc(p.targetSmm)}"></div>
-      </div>
-      <div class="calc-grid-2">
-        <div class="field" style="margin-bottom:8px;"><label>현재 체지방률 (%, 선택)</label><input type="number" step="0.1" class="input" id="bp-bf" placeholder="예: 15.2" value="${esc(p.bodyFatPct)}"></div>
-        <div class="field" style="margin-bottom:8px;"><label>목표 체지방률 (%, 선택)</label><input type="number" step="0.1" class="input" id="bp-tbf" placeholder="예: 12" value="${esc(p.targetBodyFatPct)}"></div>
-      </div>
-      <div class="field" style="margin-bottom:8px;">
-        <label>기초대사량 (kcal, 선택 · InBody 실측)</label>
-        <input type="number" step="1" class="input" id="bp-bmr" placeholder="비우면 키·체중·골격근량으로 자동 추정" value="${esc(p.inbodyBmr)}">
-      </div>
-      <div class="field" style="margin-bottom:8px;">
-        <label>목표 기간 (주)</label>
-        <div class="calc-weeks-row">
-          <button type="button" class="calc-week-chip" data-bp-week="rec" id="bp-week-rec">권장</button>
-          <button type="button" class="calc-week-chip" data-bp-week="4">4주</button>
-          <button type="button" class="calc-week-chip" data-bp-week="8">8주</button>
-          <button type="button" class="calc-week-chip" data-bp-week="12">12주</button>
-          <button type="button" class="calc-week-chip" data-bp-week="16">16주</button>
-          <input type="number" class="input calc-weeks-input" id="bp-weeks" min="1" max="104" step="1" placeholder="예: 8" value="">
-          <span class="calc-weeks-unit">주</span>
+      <div class="bp-card">
+        <div class="bp-card-head">
+          <div class="bp-card-title">현재 내 몸</div>
+          <div class="bp-card-sub">선택 항목은 비워도 돼요</div>
         </div>
-        <div class="calc-weeks-hint" id="bp-weeks-hint"></div>
+        <div class="calc-grid-2">
+          <div class="field" style="margin-bottom:8px;"><label>키 (cm)</label><input type="number" step="0.1" class="input" id="bp-h" placeholder="예: 178" value="${esc(p.height)}"></div>
+          <div class="field" style="margin-bottom:8px;"><label>체중 (kg)</label><input type="number" step="0.1" class="input" id="bp-w" placeholder="예: 76" value="${esc(p.weight)}"></div>
+          <div class="field" style="margin-bottom:8px;"><label>골격근량 (kg)</label><input type="number" step="0.1" class="input" id="bp-smm" placeholder="선택 · 예: 35" value="${esc(p.smm)}"></div>
+          <div class="field" style="margin-bottom:8px;"><label>체지방률 (%)</label><input type="number" step="0.1" class="input" id="bp-bf" placeholder="선택 · 예: 15.2" value="${esc(p.bodyFatPct)}"></div>
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>기초대사량 (kcal · InBody 실측)</label>
+          <input type="number" step="1" class="input" id="bp-bmr" placeholder="선택 · 비우면 자동 추정" value="${esc(p.inbodyBmr)}">
+          <div class="calc-weeks-hint">InBody 실측 BMR 입력 시 추정값 대신 실측값 사용</div>
+        </div>
+      </div>
+      <div class="bp-card bp-card-goal">
+        <div class="bp-card-head">
+          <div class="bp-card-title">목표</div>
+          <div class="bp-card-sub">체중·체지방률로 칼로리 계산</div>
+        </div>
+        <div class="calc-grid-3">
+          <div class="field" style="margin-bottom:8px;"><label>체중 (kg)</label><input type="number" step="0.1" class="input" id="bp-tw" placeholder="예: 72" value="${esc(p.targetWeight)}"></div>
+          <div class="field" style="margin-bottom:8px;"><label>골격근 (kg)</label><input type="number" step="0.1" class="input" id="bp-tsmm" placeholder="선택" value="${esc(p.targetSmm)}"></div>
+          <div class="field" style="margin-bottom:8px;"><label>체지방 (%)</label><input type="number" step="0.1" min="3" max="60" class="input" id="bp-tbf" placeholder="예: 12" value="${esc(p.targetBodyFatPct)}"></div>
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>목표 기간 (주)</label>
+          <div class="calc-weeks-row">
+            <button type="button" class="calc-week-chip" data-bp-week="rec" id="bp-week-rec">권장</button>
+            <button type="button" class="calc-week-chip" data-bp-week="4">4주</button>
+            <button type="button" class="calc-week-chip" data-bp-week="8">8주</button>
+            <button type="button" class="calc-week-chip" data-bp-week="12">12주</button>
+            <button type="button" class="calc-week-chip" data-bp-week="16">16주</button>
+            <span class="weeks-input-wrap" style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">
+              <input type="number" class="input calc-weeks-input" id="bp-weeks" min="1" max="104" step="1" placeholder="예: 8" value="">
+              <span class="calc-weeks-unit">주</span>
+            </span>
+          </div>
+          <div class="calc-weeks-hint" id="bp-weeks-hint"></div>
+        </div>
       </div>
       <div class="field" style="margin-bottom:8px;">
         <label>활동량 (운동 빈도)</label>
@@ -6493,6 +6571,7 @@
             settings.dietGoals = {
               kcal: cur.kcal, carbs: cur.carbs, protein: cur.protein, fat: cur.fat,
               bodyFatPct: Number(p.bodyFatPct) || 0,
+              targetBodyFatPct: Number(p.targetBodyFatPct) || 0,
               inbodyBmr: Number(p.inbodyBmr) || 0,
               goalWeeks: cur.weeks,
             };
@@ -6640,6 +6719,21 @@
       bind('#bp-age', 'age'); bind('#bp-h', 'height'); bind('#bp-w', 'weight');
       bind('#bp-smm', 'smm'); bind('#bp-tw', 'targetWeight'); bind('#bp-tsmm', 'targetSmm');
       bind('#bp-bf', 'bodyFatPct'); bind('#bp-tbf', 'targetBodyFatPct'); bind('#bp-bmr', 'inbodyBmr');
+      const tbfInp = body.querySelector('#bp-tbf');
+      if (tbfInp) {
+        tbfInp.onblur = () => {
+          const raw = String(tbfInp.value || '').trim();
+          if (raw === '') return;
+          const n = Number(raw);
+          if (!Number.isFinite(n)) return;
+          const clamped = Math.min(60, Math.max(3, n));
+          if (clamped !== n) {
+            p.targetBodyFatPct = clamped;
+            tbfInp.value = String(clamped);
+            updateCalcBox();
+          }
+        };
+      }
       body.querySelector('#bp-act').onchange = (e) => { p.activity = Number(e.target.value); updateCalcBox(); };
       const weeksInp = body.querySelector('#bp-weeks');
       if (weeksInp) {
@@ -6670,6 +6764,7 @@
           protein: Math.max(0, Math.round(Number(body.querySelector('#dg-protein').value) || 160)),
           fat: Math.max(0, Math.round(Number(body.querySelector('#dg-fat').value) || 70)),
           bodyFatPct: Number(p.bodyFatPct) || 0,
+          targetBodyFatPct: Number(p.targetBodyFatPct) || 0,
           inbodyBmr: Number(p.inbodyBmr) || 0,
           goalWeeks: cur ? cur.weeks : (Math.round(Number(p.goalWeeks) || 0) || 0),
         };
