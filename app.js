@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 38;
-  const APP_VERSION_NAME = '1.1.36';
+  const APP_VERSION_CODE = 39;
+  const APP_VERSION_NAME = '1.1.37';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -4467,12 +4467,18 @@
     const hasKey = !!(settings.geminiKey || '').trim();
     if (!q) return { results: [], note: '검색할 음식명을 입력해 주세요', noKey: !hasKey };
     // 1) v30: 한국 식약처·HACCP DB 1순위 (Android 네이티브 gapjigi 이름 검색 · API 키·AI 서버 혼잡 없음)
+    //    v39: 후보와 함께 최상단 기본정보(baseInfo)도 돌려받는다.
     let koreanTried = false;
     if (!options.skipKorean && hasNativeKoreanFoodSearch()) {
       koreanTried = true;
       let koreanCandidates = [];
-      try { koreanCandidates = await searchKoreanFoodNative(q); } catch (err) { koreanCandidates = []; }
-      if (koreanCandidates.length) return { results: [], koreanCandidates, source: 'korean', noKey: !hasKey };
+      let koreanBaseInfo = null;
+      try {
+        const kr = await searchKoreanFoodNative(q);
+        koreanCandidates = kr.candidates;
+        koreanBaseInfo = kr.baseInfo;
+      } catch (err) { koreanCandidates = []; }
+      if (koreanCandidates.length) return { results: [], koreanCandidates, koreanBaseInfo, source: 'korean', noKey: !hasKey };
     }
     // 2) Gemini AI (프랜차이즈·외식·집밥 메뉴) — 기존 5-모델 폴백 + 2-pass 재시도 그대로
     let geminiErrMsg = '';
@@ -4633,6 +4639,7 @@
   // ---- v30: Korean food name search (gapjigi.com/scan/search · 식약처/HACCP DB) ----
   const koreanFoodSearchPending = {};
   // v38: /scan/p/{바코드} 뿐 아니라 /scan/r/{품목보고번호} 후보도 담는다.
+  // v39: kcal 힌트가 없는(영양성분이 없는) 후보는 버리고, 파싱 검증된 탄·단·지(hasMacros)도 담는다.
   function normalizeKoreanFoodCandidate(c) {
     if (!c || typeof c !== 'object') return null;
     let path = String(c.path || '').trim();
@@ -4649,6 +4656,10 @@
     const name = String(c.name || '').trim();
     if (!name) return null;
     const kcal = Math.max(0, Math.round(Number(c.kcal) || 0));
+    // v39: 영양성분(kcal 힌트)이 없는 후보는 표시하지 않는다.
+    if (!(kcal > 0)) return null;
+    const r1 = (v) => Math.max(0, Math.round((Number(v) || 0) * 10) / 10);
+    const hasMacros = !!c.hasMacros;
     return {
       path,
       kind,
@@ -4658,6 +4669,29 @@
       brand: String(c.brand || '').trim(),
       category: String(c.category || '').trim(),
       kcal,
+      carbs: hasMacros ? r1(c.carbs) : 0,
+      protein: hasMacros ? r1(c.protein) : 0,
+      fat: hasMacros ? r1(c.fat) : 0,
+      hasMacros,
+      source: '식약처·HACCP DB',
+    };
+  }
+  // v39: 검색 결과 최상단 대표 영양성분(기본정보) 정규화
+  function normalizeKoreanBaseInfo(b) {
+    if (!b || typeof b !== 'object') return null;
+    const name = String(b.name || '').trim();
+    const kcal = Math.round(Number(b.kcal) || 0);
+    if (!name || !(kcal > 0)) return null;
+    const sc = Math.round(Number(b.sampleCount) || 0);
+    return {
+      name,
+      isBaseInfo: true,
+      serving: String(b.serving || '').trim() || '100g당',
+      kcal,
+      carbs: Math.max(0, Math.round((Number(b.carbs) || 0) * 10) / 10),
+      protein: Math.max(0, Math.round((Number(b.protein) || 0) * 10) / 10),
+      fat: Math.max(0, Math.round((Number(b.fat) || 0) * 10) / 10),
+      sampleCount: sc > 0 ? sc : 1,
       source: '식약처·HACCP DB',
     };
   }
@@ -4669,20 +4703,27 @@
       if (!done) return;
       delete koreanFoodSearchPending[key];
       let list = [];
+      let baseInfo = null;
       if (payload) {
         try {
-          const arr = typeof payload === 'string' ? JSON.parse(payload) : payload;
-          if (Array.isArray(arr)) list = arr;
+          const parsed = typeof payload === 'string' ? JSON.parse(payload) : payload;
+          if (Array.isArray(parsed)) {
+            // 구버전 APK(배열만 반환) 호환
+            list = parsed;
+          } else if (parsed && typeof parsed === 'object') {
+            baseInfo = normalizeKoreanBaseInfo(parsed.baseInfo);
+            if (Array.isArray(parsed.candidates)) list = parsed.candidates;
+          }
         } catch (err) { list = []; }
       }
-      done(list.map(normalizeKoreanFoodCandidate).filter(Boolean));
+      done({ baseInfo, candidates: list.map(normalizeKoreanFoodCandidate).filter(Boolean) });
     };
   }
   function hasNativeKoreanFoodSearch() {
     return !!(window.IronlogNative && typeof window.IronlogNative.searchKoreanFood === 'function');
   }
   function searchKoreanFoodNative(query) {
-    if (!hasNativeKoreanFoodSearch()) return Promise.resolve([]);
+    if (!hasNativeKoreanFoodSearch()) return Promise.resolve({ baseInfo: null, candidates: [] });
     installKoreanFoodSearchBridge();
     return new Promise((resolve) => {
       const cbId = 'kf_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
@@ -4692,14 +4733,19 @@
         settled = true;
         clearTimeout(timer);
         delete koreanFoodSearchPending[cbId];
-        resolve(Array.isArray(value) ? value : []);
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          resolve({ baseInfo: value.baseInfo || null, candidates: Array.isArray(value.candidates) ? value.candidates : [] });
+        } else {
+          resolve({ baseInfo: null, candidates: Array.isArray(value) ? value : [] });
+        }
       };
-      const timer = setTimeout(() => finish([]), 15000);
+      // v39: 네이티브가 상위 5개 제품 페이지를 병렬 검증하므로 여유 있게 25초
+      const timer = setTimeout(() => finish(null), 25000);
       koreanFoodSearchPending[cbId] = finish;
       try {
         window.IronlogNative.searchKoreanFood(String(query), cbId);
       } catch (err) {
-        finish([]);
+        finish(null);
       }
     });
   }
@@ -5963,18 +6009,51 @@
           removeSearchPanel();
           showToast(c.source ? `${it.name} 영양정보를 불러왔어요 · ${c.source}` : `${it.name} 영양정보를 불러왔어요`);
         };
-        const renderKoreanFoodPanel = (idx, q, candidates, notice) => {
+        // v39: 후보 패널 — 최상단 주황 기본정보 카드 + 아래 관련 제품 목록(영양성분 있는 제품만)
+        const renderKoreanFoodPanel = (idx, q, candidates, notice, baseInfo) => {
+          const list = Array.isArray(candidates) ? candidates : [];
+          const base = (baseInfo && baseInfo.kcal > 0) ? baseInfo : null;
+          if (!list.length) {
+            // 0건이 되면 기존 인라인 AI로 다시 검색 · 직접 입력 패널
+            const emptyNote = notice || '영양성분이 있는 제품을 찾지 못했어요. AI로 다시 검색하거나 직접 입력해 주세요.';
+            showSearchPanel(idx, `
+              <div class="dr-search-note">${esc(emptyNote)}</div>
+              <div class="dr-search-actions">
+                <button type="button" class="dr-search-action" id="dr-search-ai">AI로 다시 검색</button>
+                <button type="button" class="dr-search-close" id="dr-search-close">직접 입력</button>
+              </div>
+            `);
+            const emptyPanel = body.querySelector('#dr-search-panel');
+            if (!emptyPanel) return;
+            const emptyAi = emptyPanel.querySelector('#dr-search-ai');
+            if (emptyAi) emptyAi.onclick = () => runAiFoodSearch(idx, q, [], base);
+            return;
+          }
+          const baseCardHtml = base ? `
+            <button type="button" class="dr-search-result dr-base-card" data-dr-kr-base="1">
+              <div class="dr-sr-top">
+                <span class="dr-base-title"><span class="dr-sr-name dr-base-name">${esc(base.name)}</span><span class="dr-base-badge">기본정보</span></span>
+                <span class="dr-sr-kcal">${fmtVol(base.kcal)} kcal</span>
+              </div>
+              <div class="dr-sr-meta dr-base-macros">탄 ${fmtNum(base.carbs)}g · 단 ${fmtNum(base.protein)}g · 지 ${fmtNum(base.fat)}g · ${esc(base.serving || '100g당')} (관련 ${base.sampleCount}개 기준)</div>
+              <div class="dr-sr-src">식약처·HACCP DB · 탭하면 이 값으로 입력해요</div>
+            </button>
+          ` : '';
           showSearchPanel(idx, `
-            <div class="dr-search-head">식약처·HACCP DB 후보 ${candidates.length}개 · 탭하면 100g 영양성분을 불러와요</div>
+            ${baseCardHtml}
+            <div class="dr-search-head">관련 제품 ${list.length}개 · 탭하면 100g 영양성분을 불러와요</div>
             ${notice ? `<div class="dr-search-note">${esc(notice)}</div>` : ''}
             <div class="dr-search-results">
-              ${candidates.map((c, ci) => `
+              ${list.map((c, ci) => {
+                const macros = c.hasMacros ? ` · 탄 ${fmtNum(c.carbs)}g · 단 ${fmtNum(c.protein)}g · 지 ${fmtNum(c.fat)}g` : '';
+                return `
                 <button type="button" class="dr-search-result" data-dr-kr-pick="${ci}">
-                  <div class="dr-sr-top"><span class="dr-sr-name">${esc(c.name)}</span>${c.kcal > 0 ? `<span class="dr-sr-kcal">${fmtVol(c.kcal)} kcal</span>` : ''}</div>
+                  <div class="dr-sr-top"><span class="dr-sr-name">${esc(c.name)}</span><span class="dr-sr-kcal">${fmtVol(c.kcal)} kcal</span></div>
                   <div class="dr-sr-meta">${esc([c.brand, c.category].filter(Boolean).join(' · ') || '제조사 정보 없음')} · ${c.kind === 'r' ? '품목보고번호' : '바코드'} ${esc(c.code || c.barcode || '')}</div>
-                  <div class="dr-sr-src">식약처·HACCP DB${c.kcal > 0 ? ' · 100g당' : ''}</div>
+                  <div class="dr-sr-src">식약처·HACCP DB · 100g당${macros}</div>
                 </button>
-              `).join('')}
+              `;
+              }).join('')}
             </div>
             <div class="dr-search-actions">
               <button type="button" class="dr-search-action" id="dr-search-ai">AI로 다시 검색</button>
@@ -5983,12 +6062,40 @@
           `);
           const panel = body.querySelector('#dr-search-panel');
           if (!panel) return;
+          const baseBtn = panel.querySelector('[data-dr-kr-base]');
+          if (baseBtn && base) {
+            // 기본정보 카드 탭 → 검색어 이름 · 100g · 대표 영양성분으로 바로 입력(_baseAmount=100, _baseUnit='g')
+            baseBtn.onclick = () => {
+              fillItemFromCandidate(idx, {
+                name: base.name,
+                serving: base.serving || '100g당',
+                kcal: base.kcal,
+                carbs: base.carbs,
+                protein: base.protein,
+                fat: base.fat,
+                source: '식약처·HACCP DB 기본정보',
+              });
+            };
+          }
           const aiBtn = panel.querySelector('#dr-search-ai');
-          if (aiBtn) aiBtn.onclick = () => runAiFoodSearch(idx, q, candidates);
+          if (aiBtn) aiBtn.onclick = () => runAiFoodSearch(idx, q, list, base);
           panel.querySelectorAll('[data-dr-kr-pick]').forEach(b => {
             b.onclick = async () => {
-              const c = candidates[Number(b.dataset.drKrPick)];
+              const c = list[Number(b.dataset.drKrPick)];
               if (!c) return;
+              // v39: 이미 파싱 검증된 100g 매크로가 있으면 추가 네트워크 요청 없이 즉시 입력
+              if (c.hasMacros && c.kcal > 0) {
+                fillItemFromCandidate(idx, {
+                  name: c.name,
+                  serving: '100g당',
+                  kcal: c.kcal,
+                  carbs: c.carbs,
+                  protein: c.protein,
+                  fat: c.fat,
+                  source: '식약처·HACCP DB',
+                });
+                return;
+              }
               const seq = foodSearchSeq;
               showSearchPanel(idx, `<div class="dr-search-loading"><span class="dr-search-spinner"></span><span>"${esc(c.name)}" 100g 영양성분을 불러오고 있어요…</span></div>`);
               const prod = await fetchKoreanCandidateProduct(c);
@@ -5997,11 +6104,18 @@
                 fillItemFromCandidate(idx, Object.assign({}, prod, { name: prod.name || c.name }));
                 return;
               }
-              renderKoreanFoodPanel(idx, q, candidates, `"${c.name}" 제품은 100g 영양성분 정보가 없어요. AI로 다시 검색하거나 직접 입력해 주세요.`);
+              // v39: 실제로 100g 영양성분이 없으면 이 카드를 목록에서 자동 제거 + 토스트, 나머지 후보만 유지
+              const remaining = list.filter(x => x !== c);
+              showToast('이 제품은 영양성분 정보가 없어 제외했어요');
+              if (remaining.length) {
+                renderKoreanFoodPanel(idx, q, remaining, `"${c.name}" 제품은 영양성분 정보가 없어 제외했어요.`, base);
+              } else {
+                renderKoreanFoodPanel(idx, q, [], `"${c.name}" 제품은 100g 영양성분 정보가 없어요. AI로 다시 검색하거나 직접 입력해 주세요.`, base);
+              }
             };
           });
         };
-        const showAiFoodResults = (idx, q, out, koreanCandidates) => {
+        const showAiFoodResults = (idx, q, out, koreanCandidates, koreanBaseInfo) => {
           if (out.results.length === 1) {
             fillItemFromCandidate(idx, out.results[0]);
             return;
@@ -6039,19 +6153,19 @@
             </div>
           `);
           const backBtn = body.querySelector('#dr-search-kr-back');
-          if (backBtn) backBtn.onclick = () => renderKoreanFoodPanel(idx, q, koreanCandidates);
+          if (backBtn) backBtn.onclick = () => renderKoreanFoodPanel(idx, q, koreanCandidates, undefined, koreanBaseInfo);
           const aiBtnEmpty = body.querySelector('#dr-search-ai');
-          if (aiBtnEmpty) aiBtnEmpty.onclick = () => runAiFoodSearch(idx, q, koreanCandidates);
+          if (aiBtnEmpty) aiBtnEmpty.onclick = () => runAiFoodSearch(idx, q, koreanCandidates, koreanBaseInfo);
           if (out.noKey) showToast('프랜차이즈 공식 메뉴 검색은 설정에서 무료 Gemini API 키를 넣어 주세요');
         };
-        const runAiFoodSearch = async (idx, q, koreanCandidates) => {
+        const runAiFoodSearch = async (idx, q, koreanCandidates, koreanBaseInfo) => {
           const seq = ++foodSearchSeq;
           setSearchLoading(idx, true);
           showSearchPanel(idx, `<div class="dr-search-loading"><span class="dr-search-spinner"></span><span>"${esc(q)}" AI로 다시 찾고 있어요…</span></div>`);
           const out = await searchFoodNutrition(q, { skipKorean: true });
           if (seq !== foodSearchSeq) return;
           setSearchLoading(idx, false);
-          showAiFoodResults(idx, q, out, koreanCandidates);
+          showAiFoodResults(idx, q, out, koreanCandidates, koreanBaseInfo);
         };
         const runFoodSearch = async (idx) => {
           const card = body.querySelector(`.diet-item-card[data-item-idx="${idx}"]`);
@@ -6071,11 +6185,24 @@
           setSearchLoading(idx, false);
           if (out.koreanCandidates && out.koreanCandidates.length) {
             const kc = out.koreanCandidates;
+            const kb = out.koreanBaseInfo || null;
             const qCompact = q.toLowerCase().replace(/\s+/g, '');
             const nCompact = kc[0].name.toLowerCase().replace(/\s+/g, '');
             const exactSingle = kc.length === 1 && (nCompact === qCompact || (qCompact.length >= 2 && nCompact.includes(qCompact)));
             if (exactSingle) {
-              // 정확히 하나로 바로 매칭되면 탭 없이 100g 영양성분 자동 입력
+              // 정확히 하나로 바로 매칭되면 탭 없이 100g 영양성분 자동 입력 (v39: 검증된 매크로가 있으면 즉시)
+              if (kc[0].hasMacros && kc[0].kcal > 0) {
+                fillItemFromCandidate(idx, {
+                  name: kc[0].name,
+                  serving: '100g당',
+                  kcal: kc[0].kcal,
+                  carbs: kc[0].carbs,
+                  protein: kc[0].protein,
+                  fat: kc[0].fat,
+                  source: '식약처·HACCP DB',
+                });
+                return;
+              }
               showSearchPanel(idx, `<div class="dr-search-loading"><span class="dr-search-spinner"></span><span>"${esc(kc[0].name)}" 100g 영양성분을 불러오고 있어요…</span></div>`);
               const prod = await fetchKoreanCandidateProduct(kc[0]);
               if (seq !== foodSearchSeq) return;
@@ -6083,13 +6210,14 @@
                 fillItemFromCandidate(idx, Object.assign({}, prod, { name: prod.name || kc[0].name }));
                 return;
               }
-              renderKoreanFoodPanel(idx, q, kc, `"${kc[0].name}" 제품은 100g 영양성분 정보가 없어요. AI로 다시 검색하거나 직접 입력해 주세요.`);
+              showToast('이 제품은 영양성분 정보가 없어 제외했어요');
+              renderKoreanFoodPanel(idx, q, [], `"${kc[0].name}" 제품은 100g 영양성분 정보가 없어요. AI로 다시 검색하거나 직접 입력해 주세요.`, kb);
               return;
             }
-            renderKoreanFoodPanel(idx, q, kc);
+            renderKoreanFoodPanel(idx, q, kc, undefined, kb);
             return;
           }
-          showAiFoodResults(idx, q, out, null);
+          showAiFoodResults(idx, q, out, null, null);
         };
         body.querySelectorAll('[data-search-item]').forEach(btn => {
           btn.onclick = () => runFoodSearch(Number(btn.dataset.searchItem));
