@@ -1,6 +1,6 @@
 {
-  "versionCode": 29,
-  "versionName": "1.1.27",
+  "versionCode": 30,
+  "versionName": "1.1.28",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "한국 880 바코드 식약처·HACCP DB(gapjigi) 네이티브 조회 연동, 바코드 버튼 배경색 분리"
+  "notes": "음식 이름 검색 식약처·HACCP DB 1순위 연동, 목표 칼로리 계산기 인바디 사진·데이터 불러오기 추가"
 }

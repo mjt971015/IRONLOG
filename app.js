@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 29;
-  const APP_VERSION_NAME = '1.1.27';
+  const APP_VERSION_CODE = 30;
+  const APP_VERSION_NAME = '1.1.28';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -4016,39 +4016,55 @@
     return out.slice(0, 4);
   }
 
-  async function searchFoodNutrition(query) {
+  async function searchFoodNutrition(query, opts) {
+    const options = opts || {};
     const q = String(query || '').trim();
     const hasKey = !!(settings.geminiKey || '').trim();
     if (!q) return { results: [], note: '검색할 음식명을 입력해 주세요', noKey: !hasKey };
+    // 1) v30: 한국 식약처·HACCP DB 1순위 (Android 네이티브 gapjigi 이름 검색 · API 키·AI 서버 혼잡 없음)
+    let koreanTried = false;
+    if (!options.skipKorean && hasNativeKoreanFoodSearch()) {
+      koreanTried = true;
+      let koreanCandidates = [];
+      try { koreanCandidates = await searchKoreanFoodNative(q); } catch (err) { koreanCandidates = []; }
+      if (koreanCandidates.length) return { results: [], koreanCandidates, source: 'korean', noKey: !hasKey };
+    }
+    // 2) Gemini AI (프랜차이즈·외식·집밥 메뉴) — 기존 5-모델 폴백 + 2-pass 재시도 그대로
     let geminiErrMsg = '';
     let geminiFriendly = false;
     if (hasKey) {
       try {
         const results = await searchFoodWithGemini(q);
-        if (results.length) return { results, noKey: false };
+        if (results.length) return { results, noKey: false, source: 'gemini' };
       } catch (err) {
         geminiFriendly = !!(err && err.geminiFriendly);
         geminiErrMsg = (err && err.message) ? String(err.message) : String(err || '알 수 없는 오류');
         if (geminiErrMsg === 'NO_KEY') geminiErrMsg = 'API 키 없음';
       }
     }
+    // 3) Open Food Facts 마지막 폴백
     let offErrMsg = '';
     try {
       const results = await searchFoodWithOpenFoodFacts(q);
-      if (results.length) return { results, noKey: false };
+      if (results.length) return { results, noKey: false, source: 'off' };
     } catch (err) {
       offErrMsg = (err && err.message) ? String(err.message) : String(err || '알 수 없는 오류');
     }
     if (!hasKey) {
+      if (koreanTried) return { results: [], noKey: true, note: '식약처 DB에 없는 음식이에요. 설정에서 무료 Gemini API 키를 넣으면 프랜차이즈·외식 메뉴도 찾을 수 있어요' };
       return { results: [], noKey: true, note: '프랜차이즈 공식 메뉴 검색은 설정에서 무료 Gemini API 키를 넣어 주세요' };
     }
     if (geminiErrMsg) {
-      if (geminiFriendly) return { results: [], noKey: false, note: geminiErrMsg };
+      if (geminiFriendly) {
+        if (koreanTried) return { results: [], noKey: false, geminiFriendly: true, note: '식약처 DB에 없는 음식이에요. 잠시 후 다시 검색하거나 직접 입력해 주세요' };
+        return { results: [], noKey: false, geminiFriendly: true, note: geminiErrMsg };
+      }
       return { results: [], noKey: false, note: `Gemini 검색 오류 (${geminiErrMsg}). 설정의 API 키/모델을 확인하거나 직접 입력해 주세요` };
     }
     if (offErrMsg) {
       return { results: [], noKey: false, note: `영양정보를 찾지 못했어요 (Open Food Facts 오류: ${offErrMsg}). 다른 이름으로 검색하거나 직접 입력해 주세요` };
     }
+    if (koreanTried) return { results: [], noKey: false, note: '식약처 DB에 없는 음식이에요. 다른 이름으로 검색하거나 직접 입력해 주세요' };
     return { results: [], noKey: false, note: '영양정보를 찾지 못했어요. 다른 이름으로 검색하거나 직접 입력해 주세요' };
   }
 
@@ -4165,6 +4181,67 @@
         window.IronlogNative.fetchKoreanBarcode(String(code), cbId);
       } catch (err) {
         finish(null);
+      }
+    });
+  }
+
+  // ---- v30: Korean food name search (gapjigi.com/scan/search · 식약처/HACCP DB) ----
+  const koreanFoodSearchPending = {};
+  function normalizeKoreanFoodCandidate(c) {
+    if (!c || typeof c !== 'object') return null;
+    const barcode = String(c.barcode || '').replace(/\D/g, '');
+    if (barcode.length < 8 || barcode.length > 14) return null;
+    const name = String(c.name || '').trim();
+    if (!name) return null;
+    const kcal = Math.max(0, Math.round(Number(c.kcal) || 0));
+    return {
+      barcode,
+      name,
+      brand: String(c.brand || '').trim(),
+      category: String(c.category || '').trim(),
+      kcal,
+      source: '식약처·HACCP DB',
+    };
+  }
+  function installKoreanFoodSearchBridge() {
+    if (typeof window.__onKoreanFoodSearchResult === 'function') return;
+    window.__onKoreanFoodSearchResult = (callbackId, payload) => {
+      const key = String(callbackId == null ? '' : callbackId);
+      const done = koreanFoodSearchPending[key];
+      if (!done) return;
+      delete koreanFoodSearchPending[key];
+      let list = [];
+      if (payload) {
+        try {
+          const arr = typeof payload === 'string' ? JSON.parse(payload) : payload;
+          if (Array.isArray(arr)) list = arr;
+        } catch (err) { list = []; }
+      }
+      done(list.map(normalizeKoreanFoodCandidate).filter(Boolean));
+    };
+  }
+  function hasNativeKoreanFoodSearch() {
+    return !!(window.IronlogNative && typeof window.IronlogNative.searchKoreanFood === 'function');
+  }
+  function searchKoreanFoodNative(query) {
+    if (!hasNativeKoreanFoodSearch()) return Promise.resolve([]);
+    installKoreanFoodSearchBridge();
+    return new Promise((resolve) => {
+      const cbId = 'kf_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        delete koreanFoodSearchPending[cbId];
+        resolve(Array.isArray(value) ? value : []);
+      };
+      const timer = setTimeout(() => finish([]), 15000);
+      koreanFoodSearchPending[cbId] = finish;
+      try {
+        window.IronlogNative.searchKoreanFood(String(query), cbId);
+      } catch (err) {
+        finish([]);
       }
     });
   }
@@ -5148,22 +5225,45 @@
           removeSearchPanel();
           showToast(c.source ? `${it.name} 영양정보를 불러왔어요 · ${c.source}` : `${it.name} 영양정보를 불러왔어요`);
         };
-        const runFoodSearch = async (idx) => {
-          const card = body.querySelector(`.diet-item-card[data-item-idx="${idx}"]`);
-          const nameInp = card && card.querySelector('[data-f="name"]');
-          const it = draft.items[idx];
-          const q = ((nameInp ? nameInp.value : (it && it.name)) || '').trim();
-          if (!q) {
-            showToast('검색할 음식명을 입력해 주세요');
-            if (nameInp) nameInp.focus();
-            return;
-          }
-          const seq = ++foodSearchSeq;
-          setSearchLoading(idx, true);
-          showSearchPanel(idx, `<div class="dr-search-loading"><span class="dr-search-spinner"></span><span>"${esc(q)}" 영양정보를 찾고 있어요…</span></div>`);
-          const out = await searchFoodNutrition(q);
-          if (seq !== foodSearchSeq) return;
-          setSearchLoading(idx, false);
+        const renderKoreanFoodPanel = (idx, q, candidates, notice) => {
+          showSearchPanel(idx, `
+            <div class="dr-search-head">식약처·HACCP DB 후보 ${candidates.length}개 · 탭하면 100g 영양성분을 불러와요</div>
+            ${notice ? `<div class="dr-search-note">${esc(notice)}</div>` : ''}
+            <div class="dr-search-results">
+              ${candidates.map((c, ci) => `
+                <button type="button" class="dr-search-result" data-dr-kr-pick="${ci}">
+                  <div class="dr-sr-top"><span class="dr-sr-name">${esc(c.name)}</span>${c.kcal > 0 ? `<span class="dr-sr-kcal">${fmtVol(c.kcal)} kcal</span>` : ''}</div>
+                  <div class="dr-sr-meta">${esc([c.brand, c.category].filter(Boolean).join(' · ') || '제조사 정보 없음')} · 바코드 ${esc(c.barcode)}</div>
+                  <div class="dr-sr-src">식약처·HACCP DB${c.kcal > 0 ? ' · 100g당' : ''}</div>
+                </button>
+              `).join('')}
+            </div>
+            <div class="dr-search-actions">
+              <button type="button" class="dr-search-action" id="dr-search-ai">AI로 다시 검색</button>
+              <button type="button" class="dr-search-close" id="dr-search-close">직접 입력</button>
+            </div>
+          `);
+          const panel = body.querySelector('#dr-search-panel');
+          if (!panel) return;
+          const aiBtn = panel.querySelector('#dr-search-ai');
+          if (aiBtn) aiBtn.onclick = () => runAiFoodSearch(idx, q, candidates);
+          panel.querySelectorAll('[data-dr-kr-pick]').forEach(b => {
+            b.onclick = async () => {
+              const c = candidates[Number(b.dataset.drKrPick)];
+              if (!c) return;
+              const seq = foodSearchSeq;
+              showSearchPanel(idx, `<div class="dr-search-loading"><span class="dr-search-spinner"></span><span>"${esc(c.name)}" 100g 영양성분을 불러오고 있어요…</span></div>`);
+              const prod = await fetchKoreanBarcodeNative(c.barcode);
+              if (seq !== foodSearchSeq) return;
+              if (prod) {
+                fillItemFromCandidate(idx, Object.assign({}, prod, { name: prod.name || c.name }));
+                return;
+              }
+              renderKoreanFoodPanel(idx, q, candidates, `"${c.name}" 제품은 100g 영양성분 정보가 없어요. AI로 다시 검색하거나 직접 입력해 주세요.`);
+            };
+          });
+        };
+        const showAiFoodResults = (idx, q, out, koreanCandidates) => {
           if (out.results.length === 1) {
             fillItemFromCandidate(idx, out.results[0]);
             return;
@@ -5191,11 +5291,64 @@
             return;
           }
           const note = out.note || '영양정보를 찾지 못했어요';
+          const hasKr = Array.isArray(koreanCandidates) && koreanCandidates.length > 0;
           showSearchPanel(idx, `
             <div class="dr-search-note">${esc(note)}</div>
-            <button type="button" class="dr-search-close" id="dr-search-close">닫기</button>
+            <div class="dr-search-actions">
+              ${hasKr ? `<button type="button" class="dr-search-action" id="dr-search-kr-back">식약처 DB 후보 다시 보기</button>` : ''}
+              <button type="button" class="dr-search-close" id="dr-search-close">닫기</button>
+            </div>
           `);
+          const backBtn = body.querySelector('#dr-search-kr-back');
+          if (backBtn) backBtn.onclick = () => renderKoreanFoodPanel(idx, q, koreanCandidates);
           if (out.noKey) showToast('프랜차이즈 공식 메뉴 검색은 설정에서 무료 Gemini API 키를 넣어 주세요');
+        };
+        const runAiFoodSearch = async (idx, q, koreanCandidates) => {
+          const seq = ++foodSearchSeq;
+          setSearchLoading(idx, true);
+          showSearchPanel(idx, `<div class="dr-search-loading"><span class="dr-search-spinner"></span><span>"${esc(q)}" AI로 다시 찾고 있어요…</span></div>`);
+          const out = await searchFoodNutrition(q, { skipKorean: true });
+          if (seq !== foodSearchSeq) return;
+          setSearchLoading(idx, false);
+          showAiFoodResults(idx, q, out, koreanCandidates);
+        };
+        const runFoodSearch = async (idx) => {
+          const card = body.querySelector(`.diet-item-card[data-item-idx="${idx}"]`);
+          const nameInp = card && card.querySelector('[data-f="name"]');
+          const it = draft.items[idx];
+          const q = ((nameInp ? nameInp.value : (it && it.name)) || '').trim();
+          if (!q) {
+            showToast('검색할 음식명을 입력해 주세요');
+            if (nameInp) nameInp.focus();
+            return;
+          }
+          const seq = ++foodSearchSeq;
+          setSearchLoading(idx, true);
+          showSearchPanel(idx, `<div class="dr-search-loading"><span class="dr-search-spinner"></span><span>"${esc(q)}" 영양정보를 찾고 있어요…</span></div>`);
+          const out = await searchFoodNutrition(q);
+          if (seq !== foodSearchSeq) return;
+          setSearchLoading(idx, false);
+          if (out.koreanCandidates && out.koreanCandidates.length) {
+            const kc = out.koreanCandidates;
+            const qCompact = q.toLowerCase().replace(/\s+/g, '');
+            const nCompact = kc[0].name.toLowerCase().replace(/\s+/g, '');
+            const exactSingle = kc.length === 1 && (nCompact === qCompact || (qCompact.length >= 2 && nCompact.includes(qCompact)));
+            if (exactSingle) {
+              // 정확히 하나로 바로 매칭되면 탭 없이 100g 영양성분 자동 입력
+              showSearchPanel(idx, `<div class="dr-search-loading"><span class="dr-search-spinner"></span><span>"${esc(kc[0].name)}" 100g 영양성분을 불러오고 있어요…</span></div>`);
+              const prod = await fetchKoreanBarcodeNative(kc[0].barcode);
+              if (seq !== foodSearchSeq) return;
+              if (prod) {
+                fillItemFromCandidate(idx, Object.assign({}, prod, { name: prod.name || kc[0].name }));
+                return;
+              }
+              renderKoreanFoodPanel(idx, q, kc, `"${kc[0].name}" 제품은 100g 영양성분 정보가 없어요. AI로 다시 검색하거나 직접 입력해 주세요.`);
+              return;
+            }
+            renderKoreanFoodPanel(idx, q, kc);
+            return;
+          }
+          showAiFoodResults(idx, q, out, null);
         };
         body.querySelectorAll('[data-search-item]').forEach(btn => {
           btn.onclick = () => runFoodSearch(Number(btn.dataset.searchItem));
@@ -5286,40 +5439,243 @@
     const recent = logs.filter(l => (l.endedAt || l.startedAt || 0) >= cutoff).length;
     return recent > 0 ? Math.round((recent / 4) * 10) / 10 : 0;
   }
+  // ---- v30: InBody 결과 불러오기 (텍스트 오프라인 파서 + 사진 Gemini Vision) ----
+  function parseInbodyText(raw) {
+    const text = String(raw || '').replace(/\r/g, '\n');
+    const out = {};
+    const toNum = (v) => {
+      const n = Number(String(v == null ? '' : v).replace(/,/g, '').replace(/[^\d.]/g, ''));
+      return Number.isFinite(n) ? n : NaN;
+    };
+    const firstNum = (regexes) => {
+      for (const re of regexes) {
+        const m = text.match(re);
+        if (m) { const n = toNum(m[1]); if (Number.isFinite(n)) return n; }
+      }
+      return NaN;
+    };
+    // 키 / 신장 (cm) — "170cm", "키 170", "신장 170 cm", "1.70m"
+    let height = firstNum([
+      /(?:키|신장|height)\s*[:：]?\s*([0-9]{2,3}(?:\.[0-9]+)?)\s*(?:cm|㎝|센치|센티)?/i,
+      /([0-9]{2,3}(?:\.[0-9]+)?)\s*(?:cm|㎝)/i,
+    ]);
+    if (!Number.isFinite(height)) {
+      const m = text.match(/([0-9]\.[0-9]{1,2})\s*m\b/i);
+      if (m) height = toNum(m[1]) * 100;
+    }
+    if (height >= 100 && height <= 250) out.heightCm = Math.round(height * 10) / 10;
+    // 체중 (kg)
+    const weight = firstNum([
+      /(?:체중|몸무게|weight)\s*[:：]?\s*([0-9]{2,3}(?:\.[0-9]+)?)\s*(?:kg|킬로|㎏)?/i,
+    ]);
+    if (weight >= 20 && weight <= 300) out.weightKg = Math.round(weight * 10) / 10;
+    // 골격근량 (kg)
+    const smm = firstNum([
+      /(?:골격근량|골격근|smm|skeletal\s*muscle(?:\s*mass)?)\s*[:：]?\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*(?:kg|킬로|㎏)?/i,
+    ]);
+    if (smm >= 5 && smm <= 90) out.smmKg = Math.round(smm * 10) / 10;
+    // 체지방률 (%)
+    const bf = firstNum([
+      /(?:체지방률|체지방율|체지방\s*비율|pbf|body\s*fat\s*(?:percent|percentage|%))\s*[:：]?\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*%?/i,
+      /체지방\s*[:：]?\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*%/,
+    ]);
+    if (bf >= 1 && bf <= 70) out.bodyFatPct = Math.round(bf * 10) / 10;
+    // 기초대사량 (kcal)
+    const bmr = firstNum([
+      /(?:기초\s*대사량|기초\s*대사|bmr|basal\s*metabolic\s*rate)\s*[:：]?\s*([0-9][0-9,]{2,5}(?:\.[0-9]+)?)\s*(?:kcal|칼로리|㎉)?/i,
+    ]);
+    if (bmr >= 500 && bmr <= 5000) out.bmrKcal = Math.round(bmr);
+    // 나이
+    const age = firstNum([
+      /(?:만\s*)?나이\s*[:：]?\s*([0-9]{1,2})\s*세?/,
+      /([0-9]{1,2})\s*세/,
+    ]);
+    if (age >= 5 && age <= 120) out.age = Math.round(age);
+    // 성별
+    const sexMatch = text.match(/(?:^|[\s:：,/(])(남성|여성|남자|여자|남|여)(?=[\s:：,/)0-9]|$)/m)
+      || text.match(/\b(male|female)\b/i);
+    if (sexMatch) {
+      const sx = String(sexMatch[1] || sexMatch[2] || '').toLowerCase();
+      if (sx === 'male' || sx.startsWith('남')) out.sex = 'M';
+      else if (sx === 'female' || sx.startsWith('여')) out.sex = 'F';
+    }
+    return out;
+  }
+
+  async function analyzeInbodyPhotoWithGemini(base64Data, mimeType) {
+    const apiKey = (settings.geminiKey || '').trim();
+    if (!apiKey) throw new Error('NO_KEY');
+    const selectedModel = settings.geminiModel || 'gemini-3.5-flash-lite';
+    const prompt = [
+      '당신은 인바디(InBody) 체성분 검사 결과지 사진을 읽는 도우미입니다.',
+      '사진에서 아래 항목을 찾아 숫자만 정확히 추출해 아래 키의 JSON 객체 하나로만 답하세요.',
+      '{"heightCm":170,"weightKg":78,"smmKg":37,"bodyFatPct":15.2,"bmrKcal":1797,"age":29,"sex":"M"}',
+      '- heightCm: 키/신장(cm), weightKg: 체중(kg), smmKg: 골격근량(kg), bodyFatPct: 체지방률(%), bmrKcal: 기초대사량(kcal), age: 만 나이, sex: "M" 또는 "F"',
+      '- 사진에 보이지 않거나 확실하지 않은 항목은 반드시 null로 두세요. 추측해서 채우지 마세요.',
+      '- 숫자에 단위가 있으면 단위를 빼고 숫자만 적으세요. (예: 78.5kg → 78.5, 15.2% → 15.2)',
+    ].join('\n');
+    const parsed = await callGeminiWithModelFallback(selectedModel, async (model) => {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mimeType, data: base64Data } }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+        }),
+      });
+      if (!res.ok) {
+        const errTxt = await res.text().catch(() => '');
+        throw geminiHttpError(res.status, errTxt, res.headers && res.headers.get ? res.headers.get('Retry-After') : null);
+      }
+      const data = await res.json();
+      const rawText = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts || [])
+        .map(pp => pp.text || '').join('').trim();
+      const clean = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
+      const obj = safeParse(clean, null);
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('인바디 사진 응답 형식을 해석하지 못했어요');
+      return obj;
+    });
+    const out = {};
+    const num = (v) => { const n = Number(String(v == null ? '' : v).replace(/[^\d.]/g, '')); return Number.isFinite(n) ? n : NaN; };
+    const hh = num(parsed.heightCm); if (hh >= 100 && hh <= 250) out.heightCm = Math.round(hh * 10) / 10;
+    const ww = num(parsed.weightKg); if (ww >= 20 && ww <= 300) out.weightKg = Math.round(ww * 10) / 10;
+    const ss = num(parsed.smmKg); if (ss >= 5 && ss <= 90) out.smmKg = Math.round(ss * 10) / 10;
+    const bf = num(parsed.bodyFatPct); if (bf >= 1 && bf <= 70) out.bodyFatPct = Math.round(bf * 10) / 10;
+    const bm = num(parsed.bmrKcal); if (bm >= 500 && bm <= 5000) out.bmrKcal = Math.round(bm);
+    const ag = num(parsed.age); if (ag >= 5 && ag <= 120) out.age = Math.round(ag);
+    const sx = String(parsed.sex || '').trim().toUpperCase();
+    if (sx === 'M' || sx === 'F' || sx.startsWith('남') || sx.startsWith('여') || sx === 'MALE' || sx === 'FEMALE') {
+      out.sex = (sx.startsWith('F') || sx.startsWith('여')) ? 'F' : 'M';
+    }
+    return out;
+  }
+
   function calcMacroTargets(p) {
     const w = Number(p.weight) || 0;
     const h = Number(p.height) || 0;
     const age = Number(p.age) || 28;
     const smm = Number(p.smm) || 0;
+    const bf = Number(p.bodyFatPct) || 0;
+    const tbf = Number(p.targetBodyFatPct) || 0;
     const tw = Number(p.targetWeight) || w;
     const tsmm = Number(p.targetSmm) || 0;
     const act = Number(p.activity) || 1.55;
     if (w <= 0 || h <= 0) return null;
 
-    // If skeletal muscle mass is provided, use Katch-McArdle estimate via LBM
+    // 기초대사량: InBody 실측값이 있으면 그대로 사용, 없으면 키·체중·골격근량·체지방률로 추정
+    const inbodyBmr = Number(p.inbodyBmr) || 0;
     let bmr = 0;
     let method = 'Mifflin-St Jeor (키·체중 기준)';
-    if (smm > 0) {
+    if (inbodyBmr > 0) {
+      bmr = inbodyBmr;
+      method = 'InBody 실측 BMR 반영';
+    } else if (smm > 0) {
       const lbm = Math.min(w * 0.92, Math.max(w * 0.52, smm / 0.56));
       bmr = 370 + 21.6 * lbm;
       method = 'Katch-McArdle (골격근량 반영)';
+    } else if (bf > 0) {
+      const lbm = w * (1 - bf / 100);
+      bmr = 370 + 21.6 * lbm;
+      method = 'Katch-McArdle (체지방률 반영)';
     } else {
       bmr = 10 * w + 6.25 * h - 5 * age + (p.sex === 'F' ? -161 : 5);
     }
     const tdee = Math.round(bmr * act);
     const dw = tw - w;
     const ds = smm > 0 && tsmm > 0 ? tsmm - smm : 0;
-    let delta = 0;
+    const dbf = bf > 0 && tbf > 0 ? tbf - bf : 0;
+
+    // 목표 모드 + 권장 기간(주)
+    let modeKey = 'maintain';
     let modeLabel = '유지';
-    if (dw <= -0.5 && ds >= 0.3) { delta = -200; modeLabel = '린매스/리컴프 (감량+근육)'; }
-    else if (dw <= -0.5) { delta = -400; modeLabel = '체지방 감량'; }
-    else if (dw >= 0.5 || ds >= 0.5) { delta = 280; modeLabel = '근성장/증량'; }
-    const kcal = Math.max(1200, Math.round((tdee + delta) / 10) * 10);
-    const proMult = delta < 0 ? 2.2 : 2.0;
-    const protein = Math.round((smm > 0 ? Math.max(w * 1.8, smm * 4.4) : w * proMult));
+    let recWeeks = 12;
+    let paceNote = '(유지 기준)';
+    let massDeltaKg = 0; // 기간에 나눠 달성할 몸무게(지방량) 변화 kg
+    let fixedDailyDelta = null;
+    if (dw <= -0.5 && ds >= 0.3) {
+      modeKey = 'recomp_cut'; modeLabel = '린매스/리컴프 (감량+근육)';
+      recWeeks = Math.ceil(-dw / 0.5); paceNote = '(주당 -0.5kg 기준)'; massDeltaKg = dw;
+    } else if (dw <= -0.5) {
+      modeKey = 'cut'; modeLabel = '체지방 감량';
+      recWeeks = Math.ceil(-dw / 0.5); paceNote = '(주당 -0.5kg 기준)'; massDeltaKg = dw;
+    } else if (dw >= 0.5) {
+      modeKey = 'gain'; modeLabel = '근성장/증량';
+      recWeeks = Math.ceil(dw / 0.25); paceNote = '(주당 +0.25kg 기준)'; massDeltaKg = dw;
+    } else if (ds >= 0.5 || dbf >= 0.5) {
+      modeKey = 'recomp'; modeLabel = '린매스/리컴프 (체지방↓+근육↑)';
+      recWeeks = 12; paceNote = '(린매스/리컴프 기준)'; fixedDailyDelta = -200;
+    } else if (dbf <= -0.5) {
+      const dFatKg = w * (dbf / 100);
+      modeKey = 'cut'; modeLabel = '체지방 감량';
+      recWeeks = Math.max(4, Math.ceil(Math.abs(dFatKg) / 0.5)); paceNote = '(주당 -0.5kg 기준)'; massDeltaKg = dFatKg;
+    } else {
+      modeKey = 'maintain'; modeLabel = '유지'; recWeeks = 12; paceNote = '(유지 기준)';
+    }
+    recWeeks = Math.min(104, Math.max(1, Math.round(recWeeks)));
+
+    // 사용자가 고른 기간(주) — 비어 있으면 권장 기간을 그대로 사용
+    const customWeeks = Math.round(Number(p.goalWeeks) || 0);
+    const weeks = (customWeeks >= 1) ? Math.min(104, customWeeks) : recWeeks;
+
+    let dailyDelta = 0;
+    if (fixedDailyDelta != null) dailyDelta = fixedDailyDelta;
+    else if (massDeltaKg !== 0) dailyDelta = (massDeltaKg * 7700) / (weeks * 7);
+    const kgPerWeek = (dailyDelta * 7) / 7700;
+    const rawKcal = tdee + dailyDelta;
+    const kcal = Math.max(1200, Math.round(rawKcal / 10) * 10);
+
+    // 탄·단·지: 고단백 유지(체중·골격근량 기준) + 바뀐 목표 칼로리에 맞춰 비례 조정
+    const proMult = dailyDelta < 0 ? 2.2 : 2.0;
+    const protein = Math.round(smm > 0 ? Math.max(w * 1.8, smm * 4.4) : w * proMult);
     const fat = Math.max(Math.round(w * 0.7), Math.round((kcal * 0.25) / 9));
     const carbs = Math.max(50, Math.round((kcal - protein * 4 - fat * 9) / 4));
-    return { bmr: Math.round(bmr), tdee, kcal, carbs, protein, fat, method, modeLabel, delta };
+    const pctOf = (g, perG) => Math.max(0, Math.min(100, Math.round((g * perG / Math.max(1, kcal)) * 100)));
+    const carbsPct = pctOf(carbs, 4);
+    const proteinPct = pctOf(protein, 4);
+    const fatPct = pctOf(fat, 9);
+
+    let warn = '';
+    if (dailyDelta < 0 && (-kgPerWeek > 1.0 || rawKcal < bmr * 0.9 || rawKcal < 1200)) {
+      warn = `감량 속도가 빨라 근손실 주의 — ${recWeeks}주 이상 권장`;
+    }
+
+    return {
+      bmr: Math.round(bmr), tdee, kcal, carbs, protein, fat,
+      carbsPct, proteinPct, fatPct,
+      method, modeLabel, modeKey, delta: Math.round(dailyDelta),
+      recWeeks, weeks, kgPerWeek, dailyDelta: Math.round(dailyDelta), paceNote, warn,
+      bmrIsInbody: inbodyBmr > 0,
+    };
+  }
+
+  function buildDietCalcResultHtml(c) {
+    if (!c) return `<div style="font-size:12.5px;color:var(--quiet);">키와 현재 체중을 입력하면 하루 권장 칼로리·탄단지를 바로 계산해 드려요.</div>`;
+    const d = Math.round(c.dailyDelta);
+    const sign = d > 0 ? '+' : (d < 0 ? '-' : '');
+    const kgSign = c.kgPerWeek > 0 ? '+' : (c.kgPerWeek < 0 ? '-' : '');
+    const kgAbs = Math.abs(c.kgPerWeek).toFixed(2).replace(/\.?0+$/, '') || '0';
+    const bmrLine = c.bmrIsInbody
+      ? `기초대사 <b style="color:#16A34A;">InBody 실측 BMR ${fmtVol(c.bmr)} kcal</b>`
+      : `기초대사 ${fmtVol(c.bmr)} kcal`;
+    return `
+      <div style="font-size:11.5px;color:var(--quiet);margin-bottom:4px;font-weight:650;">${esc(c.modeLabel)} · ${esc(c.method)}</div>
+      <div style="font-size:11px;font-weight:750;color:var(--quiet);">권장 하루 칼로리</div>
+      <div class="calc-result-kcal">하루 ${fmtVol(c.kcal)} kcal</div>
+      <div style="font-size:12.5px;color:var(--quiet);margin-top:4px;line-height:1.5;">${bmrLine} · 유지 ${fmtVol(c.tdee)} kcal</div>
+      <div class="calc-result-period">
+        <span>예상 기간: <b>${c.recWeeks}주 권장</b> ${esc(c.paceNote)}</span>
+        <span class="calc-period-pill">적용 ${c.weeks}주</span>
+      </div>
+      <div class="calc-result-change">예상 변화: 주당 ${kgSign}${kgAbs} kg · 하루 ${sign}${fmtVol(Math.abs(d))} kcal</div>
+      ${c.warn ? `<div class="calc-result-warn">${esc(c.warn)}</div>` : ''}
+      <div class="calc-macro-pills">
+        <span class="tag blue">탄수화물 ${c.carbs}g · ${c.carbsPct}%</span>
+        <span class="tag orange">단백질 ${c.protein}g · ${c.proteinPct}%</span>
+        <span class="tag amber">지방 ${c.fat}g · ${c.fatPct}%</span>
+      </div>
+      <button class="btn primary block" id="bp-apply-btn" style="margin-top:10px;">이 계산 결과로 목표 저장</button>
+    `;
   }
 
   function openDietGoalSheet() {
@@ -5329,129 +5685,271 @@
     const lastBw = bodyLogs.length ? bodyLogs[bodyLogs.length - 1] : null;
     const p = Object.assign({
       sex: 'M', age: 29, height: '', weight: lastBw && lastBw.weight ? lastBw.weight : '',
-      smm: lastBw && lastBw.smm ? lastBw.smm : '', targetWeight: '', targetSmm: '', activity: defaultAct,
+      smm: lastBw && lastBw.smm ? lastBw.smm : '', targetWeight: '', targetSmm: '',
+      bodyFatPct: '', targetBodyFatPct: '', inbodyBmr: '', goalWeeks: '', activity: defaultAct,
     }, settings.bodyProfile || {});
 
-    const draw = () => {
-      const calc = calcMacroTargets(p);
-      openSheet('목표 칼로리 계산기 & 설정', `
-        <div style="font-size:13px;font-weight:750;margin-bottom:8px;">체성분·목표 기반 자동 계산</div>
-        ${autoAvg > 0 ? `<div style="font-size:11.5px;color:var(--quiet);margin-bottom:10px;">최근 4주 운동 기록 평균 주 ${autoAvg}회 기준으로 활동량을 자동 추천했어요.</div>` : ''}
-        <div class="field" style="margin-bottom:8px;">
-          <label>성별 / 만 나이</label>
-          <div style="display:flex;gap:8px;">
-            <button class="btn ${p.sex === 'M' ? 'primary' : ''}" id="bp-sex-m" style="flex:1;min-height:38px;">남</button>
-            <button class="btn ${p.sex === 'F' ? 'primary' : ''}" id="bp-sex-f" style="flex:1;min-height:38px;">여</button>
-            <input type="number" class="input" id="bp-age" placeholder="나이" value="${esc(p.age)}" style="width:92px;text-align:right;padding:8px 10px;">
-          </div>
+    openSheet('목표 칼로리 계산기 & 설정', `
+      <div class="inbody-card">
+        <div>
+          <div class="inbody-card-title">인바디 불러오기</div>
+          <div class="inbody-card-sub">인바디 결과지 사진이나 검사 결과 텍스트로 내 몸 정보를 자동 입력해요</div>
         </div>
-        <div class="calc-grid-2">
-          <div class="field" style="margin-bottom:8px;"><label>키 (cm)</label><input type="number" step="0.1" class="input" id="bp-h" placeholder="예: 178" value="${esc(p.height)}"></div>
-          <div class="field" style="margin-bottom:8px;"><label>현재 체중 (kg)</label><input type="number" step="0.1" class="input" id="bp-w" placeholder="예: 76" value="${esc(p.weight)}"></div>
+        <div class="inbody-card-btns">
+          <button type="button" class="btn inbody-btn" id="ib-photo-btn">인바디 사진 분석</button>
+          <button type="button" class="btn inbody-btn" id="ib-text-btn">텍스트 붙여넣기</button>
         </div>
-        <div class="field" style="margin-bottom:8px;"><label>현재 골격근량 (kg, 선택)</label><input type="number" step="0.1" class="input" id="bp-smm" placeholder="예: 35" value="${esc(p.smm)}"></div>
-        <div class="calc-grid-2">
-          <div class="field" style="margin-bottom:8px;"><label>목표 체중 (kg)</label><input type="number" step="0.1" class="input" id="bp-tw" placeholder="예: 72" value="${esc(p.targetWeight)}"></div>
-          <div class="field" style="margin-bottom:8px;"><label>목표 골격근량 (선택)</label><input type="number" step="0.1" class="input" id="bp-tsmm" placeholder="예: 36" value="${esc(p.targetSmm)}"></div>
+        <div class="inbody-text-wrap hidden" id="ib-text-wrap">
+          <textarea class="input inbody-textarea" id="ib-text-input" rows="3" placeholder="예: 남 29세 170cm 체중 78kg 골격근량 37kg 체지방률 15.2% 기초대사량 1797kcal"></textarea>
+          <button type="button" class="btn primary block" id="ib-text-apply" style="min-height:38px;">자동 입력</button>
         </div>
-        <div class="field" style="margin-bottom:8px;">
-          <label>활동량 (운동 빈도)</label>
-          <select class="select" id="bp-act">
-            <option value="1.2" ${Number(p.activity) === 1.2 ? 'selected' : ''}>거의 안 함 (좌식 생활)</option>
-            <option value="1.375" ${Number(p.activity) === 1.375 ? 'selected' : ''}>가벼움 (주 1~2회 운동)</option>
-            <option value="1.55" ${Number(p.activity) === 1.55 ? 'selected' : ''}>보통 (주 3~4회 운동)</option>
-            <option value="1.725" ${Number(p.activity) === 1.725 ? 'selected' : ''}>활발함 (주 5~6회 운동)</option>
-            <option value="1.9" ${Number(p.activity) === 1.9 ? 'selected' : ''}>매우 활발함 (매일 고강도)</option>
-          </select>
+        <div class="inbody-status" id="ib-status"></div>
+      </div>
+      <div style="font-size:13px;font-weight:750;margin-bottom:8px;">체성분·목표 기반 자동 계산</div>
+      ${autoAvg > 0 ? `<div style="font-size:11.5px;color:var(--quiet);margin-bottom:10px;">최근 4주 운동 기록 평균 주 ${autoAvg}회 기준으로 활동량을 자동 추천했어요.</div>` : ''}
+      <div class="field" style="margin-bottom:8px;">
+        <label>성별 / 만 나이</label>
+        <div style="display:flex;gap:8px;">
+          <button class="btn ${p.sex === 'M' ? 'primary' : ''}" id="bp-sex-m" style="flex:1;min-height:38px;">남</button>
+          <button class="btn ${p.sex === 'F' ? 'primary' : ''}" id="bp-sex-f" style="flex:1;min-height:38px;">여</button>
+          <input type="number" class="input" id="bp-age" placeholder="나이" value="${esc(p.age)}" style="width:92px;text-align:right;padding:8px 10px;">
         </div>
-        <div class="calc-result-box" id="bp-result-wrap">
-          ${calc ? `
-            <div style="font-size:11.5px;color:var(--quiet);margin-bottom:4px;">${esc(calc.modeLabel)} · ${esc(calc.method)}</div>
-            <div class="calc-result-kcal">하루 ${fmtVol(calc.kcal)} kcal</div>
-            <div style="font-size:12.5px;color:var(--quiet);margin-top:4px;">기초대사 ${fmtVol(calc.bmr)} · 유지 ${fmtVol(calc.tdee)} kcal</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-              <span class="tag blue">탄수화물 ${calc.carbs}g</span>
-              <span class="tag orange">단백질 ${calc.protein}g</span>
-              <span class="tag amber">지방 ${calc.fat}g</span>
-            </div>
-            <button class="btn primary block" id="bp-apply-btn" style="margin-top:10px;">이 계산 결과로 목표 저장</button>
-          ` : `<div style="font-size:12.5px;color:var(--quiet);">키와 현재 체중을 입력하면 하루 권장 칼로리·탄단지를 바로 계산해 드려요.</div>`}
+      </div>
+      <div class="calc-grid-2">
+        <div class="field" style="margin-bottom:8px;"><label>키 (cm)</label><input type="number" step="0.1" class="input" id="bp-h" placeholder="예: 178" value="${esc(p.height)}"></div>
+        <div class="field" style="margin-bottom:8px;"><label>현재 체중 (kg)</label><input type="number" step="0.1" class="input" id="bp-w" placeholder="예: 76" value="${esc(p.weight)}"></div>
+      </div>
+      <div class="field" style="margin-bottom:8px;"><label>현재 골격근량 (kg, 선택)</label><input type="number" step="0.1" class="input" id="bp-smm" placeholder="예: 35" value="${esc(p.smm)}"></div>
+      <div class="calc-grid-2">
+        <div class="field" style="margin-bottom:8px;"><label>목표 체중 (kg)</label><input type="number" step="0.1" class="input" id="bp-tw" placeholder="예: 72" value="${esc(p.targetWeight)}"></div>
+        <div class="field" style="margin-bottom:8px;"><label>목표 골격근량 (선택)</label><input type="number" step="0.1" class="input" id="bp-tsmm" placeholder="예: 36" value="${esc(p.targetSmm)}"></div>
+      </div>
+      <div class="calc-grid-2">
+        <div class="field" style="margin-bottom:8px;"><label>현재 체지방률 (%, 선택)</label><input type="number" step="0.1" class="input" id="bp-bf" placeholder="예: 15.2" value="${esc(p.bodyFatPct)}"></div>
+        <div class="field" style="margin-bottom:8px;"><label>목표 체지방률 (%, 선택)</label><input type="number" step="0.1" class="input" id="bp-tbf" placeholder="예: 12" value="${esc(p.targetBodyFatPct)}"></div>
+      </div>
+      <div class="field" style="margin-bottom:8px;">
+        <label>기초대사량 (kcal, 선택 · InBody 실측)</label>
+        <input type="number" step="1" class="input" id="bp-bmr" placeholder="비우면 키·체중·골격근량으로 자동 추정" value="${esc(p.inbodyBmr)}">
+      </div>
+      <div class="field" style="margin-bottom:8px;">
+        <label>목표 기간 (주)</label>
+        <div class="calc-weeks-row">
+          <button type="button" class="calc-week-chip" data-bp-week="rec" id="bp-week-rec">권장</button>
+          <button type="button" class="calc-week-chip" data-bp-week="4">4주</button>
+          <button type="button" class="calc-week-chip" data-bp-week="8">8주</button>
+          <button type="button" class="calc-week-chip" data-bp-week="12">12주</button>
+          <button type="button" class="calc-week-chip" data-bp-week="16">16주</button>
+          <input type="number" class="input calc-weeks-input" id="bp-weeks" min="1" max="104" step="1" placeholder="예: 8" value="">
+          <span class="calc-weeks-unit">주</span>
         </div>
-        <hr class="setting-divider">
-        <div style="font-size:13px;font-weight:750;margin-bottom:8px;">직접 입력해서 저장</div>
-        <div class="calc-grid-2">
-          <div class="field" style="margin-bottom:8px;"><label>목표 칼로리 (kcal)</label><input type="number" class="input" id="dg-kcal" value="${g.kcal}"></div>
-          <div class="field" style="margin-bottom:8px;"><label>탄수화물 (g)</label><input type="number" class="input" id="dg-carbs" value="${g.carbs}"></div>
-          <div class="field" style="margin-bottom:8px;"><label>단백질 (g)</label><input type="number" class="input" id="dg-protein" value="${g.protein}"></div>
-          <div class="field" style="margin-bottom:8px;"><label>지방 (g)</label><input type="number" class="input" id="dg-fat" value="${g.fat}"></div>
-        </div>
-        <button class="btn block" id="dg-save">직접 입력값 저장</button>
-      `, (body) => {
-        const updateCalcBox = () => {
-          const c = calcMacroTargets(p);
-          const wrap = body.querySelector('#bp-result-wrap');
-          if (!wrap) return;
-          if (!c) {
-            wrap.innerHTML = `<div style="font-size:12.5px;color:var(--quiet);">키와 현재 체중을 입력하면 하루 권장 칼로리·탄단지를 바로 계산해 드려요.</div>`;
-            return;
-          }
-          wrap.innerHTML = `
-            <div style="font-size:11.5px;color:var(--quiet);margin-bottom:4px;">${esc(c.modeLabel)} · ${esc(c.method)}</div>
-            <div class="calc-result-kcal">하루 ${fmtVol(c.kcal)} kcal</div>
-            <div style="font-size:12.5px;color:var(--quiet);margin-top:4px;">기초대사 ${fmtVol(c.bmr)} · 유지 ${fmtVol(c.tdee)} kcal</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-              <span class="tag blue">탄수화물 ${c.carbs}g</span>
-              <span class="tag orange">단백질 ${c.protein}g</span>
-              <span class="tag amber">지방 ${c.fat}g</span>
-            </div>
-            <button class="btn primary block" id="bp-apply-btn" style="margin-top:10px;">이 계산 결과로 목표 저장</button>
-          `;
-          wrap.querySelector('#bp-apply-btn').onclick = () => {
+        <div class="calc-weeks-hint" id="bp-weeks-hint"></div>
+      </div>
+      <div class="field" style="margin-bottom:8px;">
+        <label>활동량 (운동 빈도)</label>
+        <select class="select" id="bp-act">
+          <option value="1.2" ${Number(p.activity) === 1.2 ? 'selected' : ''}>거의 안 함 (좌식 생활)</option>
+          <option value="1.375" ${Number(p.activity) === 1.375 ? 'selected' : ''}>가벼움 (주 1~2회 운동)</option>
+          <option value="1.55" ${Number(p.activity) === 1.55 ? 'selected' : ''}>보통 (주 3~4회 운동)</option>
+          <option value="1.725" ${Number(p.activity) === 1.725 ? 'selected' : ''}>활발함 (주 5~6회 운동)</option>
+          <option value="1.9" ${Number(p.activity) === 1.9 ? 'selected' : ''}>매우 활발함 (매일 고강도)</option>
+        </select>
+      </div>
+      <div class="calc-result-box" id="bp-result-wrap"></div>
+      <hr class="setting-divider">
+      <div style="font-size:13px;font-weight:750;margin-bottom:8px;">직접 입력해서 저장</div>
+      <div class="calc-grid-2">
+        <div class="field" style="margin-bottom:8px;"><label>목표 칼로리 (kcal)</label><input type="number" class="input" id="dg-kcal" value="${g.kcal}"></div>
+        <div class="field" style="margin-bottom:8px;"><label>탄수화물 (g)</label><input type="number" class="input" id="dg-carbs" value="${g.carbs}"></div>
+        <div class="field" style="margin-bottom:8px;"><label>단백질 (g)</label><input type="number" class="input" id="dg-protein" value="${g.protein}"></div>
+        <div class="field" style="margin-bottom:8px;"><label>지방 (g)</label><input type="number" class="input" id="dg-fat" value="${g.fat}"></div>
+      </div>
+      <button class="btn block" id="dg-save">직접 입력값 저장</button>
+    `, (body) => {
+      const setStatus = (msg, isErr) => {
+        const el = body.querySelector('#ib-status');
+        if (!el) return;
+        el.innerHTML = msg || '';
+        el.classList.toggle('err', !!isErr);
+      };
+      const syncSexButtons = () => {
+        const m = body.querySelector('#bp-sex-m');
+        const f = body.querySelector('#bp-sex-f');
+        if (m) m.classList.toggle('primary', p.sex === 'M');
+        if (f) f.classList.toggle('primary', p.sex === 'F');
+      };
+      const updateCalcBox = (skipWeekInputSync) => {
+        const c = calcMacroTargets(p);
+        const wrap = body.querySelector('#bp-result-wrap');
+        if (wrap) {
+          wrap.innerHTML = buildDietCalcResultHtml(c);
+          const applyBtn = wrap.querySelector('#bp-apply-btn');
+          if (applyBtn) applyBtn.onclick = () => {
+            const cur = calcMacroTargets(p);
+            if (!cur) return;
             settings.bodyProfile = Object.assign({}, p);
-            settings.dietGoals = { kcal: c.kcal, carbs: c.carbs, protein: c.protein, fat: c.fat };
+            settings.dietGoals = {
+              kcal: cur.kcal, carbs: cur.carbs, protein: cur.protein, fat: cur.fat,
+              bodyFatPct: Number(p.bodyFatPct) || 0,
+              inbodyBmr: Number(p.inbodyBmr) || 0,
+              goalWeeks: cur.weeks,
+            };
             saveSettings();
             if (Number(p.weight) > 0) saveBodyLog(localDateKey(Date.now()), Number(p.weight), Number(p.smm) || 0);
             closeSheet();
             renderApp();
-            showToast(`목표를 하루 ${fmtVol(c.kcal)} kcal로 저장했어요!`);
+            showToast(`목표를 하루 ${fmtVol(cur.kcal)} kcal로 저장했어요!`);
           };
+        }
+        const weeksInp = body.querySelector('#bp-weeks');
+        const hint = body.querySelector('#bp-weeks-hint');
+        const customWeeks = Math.round(Number(p.goalWeeks) || 0);
+        if (weeksInp && !skipWeekInputSync) weeksInp.value = c ? String(c.weeks) : '';
+        if (hint) {
+          hint.innerHTML = c
+            ? `예상 기간: <b>${c.recWeeks}주 권장</b> ${esc(c.paceNote)}${customWeeks >= 1 ? ` · 지금은 <b>${c.weeks}주</b> 기준으로 계산 중` : ''}`
+            : '키·현재 체중·목표를 입력하면 권장 기간을 알려 드려요.';
+        }
+        body.querySelectorAll('[data-bp-week]').forEach(chip => {
+          const v = chip.dataset.bpWeek;
+          const active = v === 'rec' ? !(customWeeks >= 1) : (customWeeks >= 1 && Number(v) === customWeeks);
+          chip.classList.toggle('active', active);
+        });
+      };
+      const applyInbody = (data, source) => {
+        if (!data || typeof data !== 'object') return 0;
+        let n = 0;
+        const assign = (key, inputId, value, check) => {
+          if (value == null || value === '') return;
+          const v = Number(value);
+          if (!Number.isFinite(v) || !check(v)) return;
+          p[key] = Math.round(v * 10) / 10;
+          const el = body.querySelector(inputId);
+          if (el) el.value = p[key];
+          n++;
         };
-        body.querySelector('#bp-sex-m').onclick = () => { p.sex = 'M'; draw(); };
-        body.querySelector('#bp-sex-f').onclick = () => { p.sex = 'F'; draw(); };
-        const bind = (id, key) => {
-          const el = body.querySelector(id);
-          if (el) el.oninput = (e) => { p[key] = e.target.value; updateCalcBox(); };
+        assign('height', '#bp-h', data.heightCm, v => v >= 100 && v <= 250);
+        assign('weight', '#bp-w', data.weightKg, v => v >= 20 && v <= 300);
+        assign('smm', '#bp-smm', data.smmKg, v => v >= 5 && v <= 90);
+        assign('bodyFatPct', '#bp-bf', data.bodyFatPct, v => v >= 1 && v <= 70);
+        assign('inbodyBmr', '#bp-bmr', data.bmrKcal, v => v >= 500 && v <= 5000);
+        assign('age', '#bp-age', data.age, v => v >= 5 && v <= 120);
+        if (Number(p.inbodyBmr) > 0) {
+          p.inbodyBmr = Math.round(Number(p.inbodyBmr));
+          const bmrEl = body.querySelector('#bp-bmr');
+          if (bmrEl) bmrEl.value = p.inbodyBmr;
+        }
+        if (Number(p.age) > 0) {
+          p.age = Math.round(Number(p.age));
+          const ageEl = body.querySelector('#bp-age');
+          if (ageEl) ageEl.value = p.age;
+        }
+        if (data.sex === 'M' || data.sex === 'F') { p.sex = data.sex; syncSexButtons(); n++; }
+        if (n > 0) updateCalcBox();
+        return n;
+      };
+
+      body.querySelector('#ib-photo-btn').onclick = () => {
+        const inp = document.getElementById('inbody-photo-input');
+        if (inp) { inp.value = ''; inp.click(); }
+      };
+      const photoInp = document.getElementById('inbody-photo-input');
+      if (photoInp) {
+        photoInp.onchange = async (e) => {
+          const file = e.target.files && e.target.files[0];
+          photoInp.value = '';
+          if (!file || !body.isConnected) return;
+          const hasKey = !!(settings.geminiKey || '').trim();
+          if (!hasKey) {
+            setStatus('인바디 사진 분석은 <b>설정 → AI 식단 분석</b>의 무료 Gemini API 키가 필요해요. 키 없이도 <b>텍스트 붙여넣기</b>는 바로 자동 입력돼요.', true);
+            return;
+          }
+          setStatus('<span class="dr-search-spinner" style="display:inline-block;vertical-align:-2px;margin-right:6px;"></span>인바디 결과지 사진을 읽고 있어요…');
+          try {
+            const img = await resizeFoodImage(file);
+            const data = await analyzeInbodyPhotoWithGemini(img.fullBase64, img.mimeType);
+            if (!body.isConnected) return;
+            const n = applyInbody(data, 'photo');
+            if (n > 0) setStatus(`인바디 사진에서 ${n}개 항목을 불러왔어요.${p.inbodyBmr ? ` InBody 실측 BMR ${fmtVol(Number(p.inbodyBmr))} kcal` : ''}`);
+            else setStatus('사진에서 인바디 수치를 찾지 못했어요. 다른 사진으로 다시 시도하거나 텍스트 붙여넣기를 이용해 주세요.', true);
+          } catch (err) {
+            if (!body.isConnected) return;
+            const msg = (err && err.message === 'NO_KEY') ? 'Gemini API 키가 필요해요. 설정에서 무료 API 키를 넣어 주세요.' : ((err && err.message) || '사진 분석에 실패했어요');
+            setStatus(`${esc(msg)} 텍스트 붙여넣기는 키 없이도 자동 입력돼요.`, true);
+          }
         };
-        bind('#bp-age', 'age'); bind('#bp-h', 'height'); bind('#bp-w', 'weight');
-        bind('#bp-smm', 'smm'); bind('#bp-tw', 'targetWeight'); bind('#bp-tsmm', 'targetSmm');
-        body.querySelector('#bp-act').onchange = (e) => { p.activity = Number(e.target.value); updateCalcBox(); };
-        const applyBtn = body.querySelector('#bp-apply-btn');
-        if (applyBtn) applyBtn.onclick = () => {
-          const c = calcMacroTargets(p);
-          if (!c) return;
-          settings.bodyProfile = Object.assign({}, p);
-          settings.dietGoals = { kcal: c.kcal, carbs: c.carbs, protein: c.protein, fat: c.fat };
-          saveSettings();
-          if (Number(p.weight) > 0) saveBodyLog(localDateKey(Date.now()), Number(p.weight), Number(p.smm) || 0);
-          closeSheet();
-          renderApp();
-          showToast(`목표를 하루 ${fmtVol(c.kcal)} kcal로 저장했어요!`);
+      }
+      body.querySelector('#ib-text-btn').onclick = () => {
+        const wrap = body.querySelector('#ib-text-wrap');
+        if (!wrap) return;
+        wrap.classList.toggle('hidden');
+        if (!wrap.classList.contains('hidden')) {
+          const ta = body.querySelector('#ib-text-input');
+          if (ta) ta.focus();
+        }
+      };
+      body.querySelector('#ib-text-apply').onclick = () => {
+        const ta = body.querySelector('#ib-text-input');
+        const raw = ta ? ta.value : '';
+        if (!raw.trim()) { setStatus('인바디 검사 결과 텍스트를 붙여넣어 주세요.', true); return; }
+        const data = parseInbodyText(raw);
+        const n = applyInbody(data, 'text');
+        if (n > 0) {
+          setStatus(`텍스트에서 ${n}개 항목을 자동 입력했어요.${p.inbodyBmr ? ` InBody 실측 BMR ${fmtVol(Number(p.inbodyBmr))} kcal` : ''}`);
+        } else {
+          setStatus('수치를 찾지 못했어요. 예: "남 29세 170cm 체중 78kg 골격근량 37kg 체지방률 15.2% 기초대사량 1797kcal"', true);
+        }
+      };
+
+      body.querySelector('#bp-sex-m').onclick = () => { p.sex = 'M'; syncSexButtons(); updateCalcBox(); };
+      body.querySelector('#bp-sex-f').onclick = () => { p.sex = 'F'; syncSexButtons(); updateCalcBox(); };
+      const bind = (id, key) => {
+        const el = body.querySelector(id);
+        if (el) el.oninput = (e) => { p[key] = e.target.value; updateCalcBox(); };
+      };
+      bind('#bp-age', 'age'); bind('#bp-h', 'height'); bind('#bp-w', 'weight');
+      bind('#bp-smm', 'smm'); bind('#bp-tw', 'targetWeight'); bind('#bp-tsmm', 'targetSmm');
+      bind('#bp-bf', 'bodyFatPct'); bind('#bp-tbf', 'targetBodyFatPct'); bind('#bp-bmr', 'inbodyBmr');
+      body.querySelector('#bp-act').onchange = (e) => { p.activity = Number(e.target.value); updateCalcBox(); };
+      const weeksInp = body.querySelector('#bp-weeks');
+      if (weeksInp) {
+        weeksInp.oninput = (e) => {
+          const raw = String(e.target.value || '').trim();
+          if (raw === '') p.goalWeeks = '';
+          else {
+            const n = Math.round(Number(raw));
+            if (Number.isFinite(n)) p.goalWeeks = Math.min(104, Math.max(1, n));
+          }
+          updateCalcBox(true);
         };
-        body.querySelector('#dg-save').onclick = () => {
-          settings.dietGoals = {
-            kcal: Math.max(500, Math.round(Number(body.querySelector('#dg-kcal').value) || 2400)),
-            carbs: Math.max(0, Math.round(Number(body.querySelector('#dg-carbs').value) || 280)),
-            protein: Math.max(0, Math.round(Number(body.querySelector('#dg-protein').value) || 160)),
-            fat: Math.max(0, Math.round(Number(body.querySelector('#dg-fat').value) || 70)),
-          };
-          saveSettings();
-          closeSheet();
-          renderApp();
-          showToast('일일 식단 목표를 저장했어요');
+        weeksInp.onblur = () => updateCalcBox();
+        weeksInp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); weeksInp.blur(); } };
+      }
+      body.querySelectorAll('[data-bp-week]').forEach(chip => {
+        chip.onclick = () => {
+          const v = chip.dataset.bpWeek;
+          p.goalWeeks = v === 'rec' ? '' : Number(v);
+          updateCalcBox();
         };
       });
-    };
-    draw();
+      body.querySelector('#dg-save').onclick = () => {
+        const cur = calcMacroTargets(p);
+        settings.dietGoals = {
+          kcal: Math.max(500, Math.round(Number(body.querySelector('#dg-kcal').value) || 2400)),
+          carbs: Math.max(0, Math.round(Number(body.querySelector('#dg-carbs').value) || 280)),
+          protein: Math.max(0, Math.round(Number(body.querySelector('#dg-protein').value) || 160)),
+          fat: Math.max(0, Math.round(Number(body.querySelector('#dg-fat').value) || 70)),
+          bodyFatPct: Number(p.bodyFatPct) || 0,
+          inbodyBmr: Number(p.inbodyBmr) || 0,
+          goalWeeks: cur ? cur.weeks : (Math.round(Number(p.goalWeeks) || 0) || 0),
+        };
+        saveSettings();
+        closeSheet();
+        renderApp();
+        showToast('일일 식단 목표를 저장했어요');
+      };
+      updateCalcBox();
+    });
   }
 
   function renderDietTab() {
@@ -5591,7 +6089,7 @@
         <span class="diet-goal-calc-icon">${glyph('calc')}</span>
         <span class="diet-goal-calc-main">
           <span class="diet-goal-calc-title">목표 칼로리 계산기</span>
-          <span class="diet-goal-calc-sub">키·체중·활동량으로 하루 목표 칼로리와 탄단지 계산</span>
+          <span class="diet-goal-calc-sub">인바디·키·체중·목표 기간으로 하루 목표 칼로리와 탄단지 계산</span>
         </span>
         <span class="diet-goal-calc-chev">›</span>
       </button>
