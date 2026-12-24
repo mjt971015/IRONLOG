@@ -15,8 +15,8 @@
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 28;
-  const APP_VERSION_NAME = '1.1.26';
+  const APP_VERSION_CODE = 29;
+  const APP_VERSION_NAME = '1.1.27';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -4101,12 +4101,88 @@
     };
   }
 
+  // ---- v29: Korean 880 barcode native lookup (gapjigi.com · 식약처/HACCP DB) ----
+  function normalizeKoreanBarcodeProduct(p) {
+    if (!p || typeof p !== 'object') return null;
+    const num = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+    const name = String(p.name || '').trim();
+    if (!name) return null;
+    const kcal = Math.round(num(p.kcal));
+    const carbs = Math.round(num(p.carbs) * 10) / 10;
+    const protein = Math.round(num(p.protein) * 10) / 10;
+    const fat = Math.round(num(p.fat) * 10) / 10;
+    if (!(kcal > 0 || carbs > 0 || protein > 0 || fat > 0)) return null;
+    return {
+      name,
+      serving: String(p.serving || '').trim() || '100g당',
+      kcal,
+      carbs,
+      protein,
+      fat,
+      source: String(p.source || '').trim() || '식약처·HACCP DB',
+    };
+  }
+
+  const koreanBarcodePending = {};
+  function installKoreanBarcodeBridge() {
+    if (typeof window.__onKoreanBarcodeResult === 'function') return;
+    window.__onKoreanBarcodeResult = (callbackId, payload) => {
+      const key = String(callbackId == null ? '' : callbackId);
+      const done = koreanBarcodePending[key];
+      if (!done) return;
+      delete koreanBarcodePending[key];
+      let product = null;
+      if (payload) {
+        try {
+          const obj = typeof payload === 'string' ? JSON.parse(payload) : payload;
+          product = normalizeKoreanBarcodeProduct(obj);
+        } catch (err) { product = null; }
+      }
+      done(product);
+    };
+  }
+
+  function hasNativeKoreanBarcodeLookup() {
+    return !!(window.IronlogNative && typeof window.IronlogNative.fetchKoreanBarcode === 'function');
+  }
+
+  function fetchKoreanBarcodeNative(code) {
+    if (!hasNativeKoreanBarcodeLookup()) return Promise.resolve(null);
+    installKoreanBarcodeBridge();
+    return new Promise((resolve) => {
+      const cbId = 'kb_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        delete koreanBarcodePending[cbId];
+        resolve(value);
+      };
+      const timer = setTimeout(() => finish(null), 15000);
+      koreanBarcodePending[cbId] = finish;
+      try {
+        window.IronlogNative.fetchKoreanBarcode(String(code), cbId);
+      } catch (err) {
+        finish(null);
+      }
+    });
+  }
+
   async function lookupFoodByBarcode(code) {
     const clean = String(code || '').replace(/\D/g, '');
     if (clean.length < 6 || clean.length > 14) {
       return { results: [], note: '바코드 번호를 정확히 입력해 주세요 (숫자 8~14자리)' };
     }
-    // 1) Open Food Facts v2 (무료, API 키 불필요)
+    // 1) 한국 880 바코드: Android APK 네이티브 조회 (gapjigi.com · 식약처/HACCP DB, API 키·CORS 불필요)
+    //    대한민국 GS1 접두사 880 제품만 먼저 조회하고, 못 찾으면 아래 글로벌 소스로 폴백한다.
+    if (clean.startsWith('880') && hasNativeKoreanBarcodeLookup()) {
+      try {
+        const kr = await fetchKoreanBarcodeNative(clean);
+        if (kr) return { results: [kr], source: 'gapjigi' };
+      } catch (err) { /* 네이티브 조회 실패 → Open Food Facts 폴백 */ }
+    }
+    // 2) Open Food Facts v2 (무료, API 키 불필요)
     //    본 서버(.org)가 과부하/차단으로 응답하지 않으면 미러(.net)까지 시도
     const OFF_HOSTS = ['https://world.openfoodfacts.org', 'https://world.openfoodfacts.net'];
     const fetchProduct = async (host) => {
@@ -4146,7 +4222,7 @@
         }
       } catch (err) { /* 네트워크/오류 → 다음 서버 시도 */ }
     }
-    // 2) Gemini 폴백 (API 키가 저장돼 있을 때만)
+    // 3) Gemini 폴백 (API 키가 저장돼 있을 때만)
     if ((settings.geminiKey || '').trim()) {
       try {
         const results = await searchFoodWithGemini(`바코드 ${clean} 제품 영양성분`);
@@ -4155,7 +4231,7 @@
         }
       } catch (err) { /* 찾지 못함 처리 */ }
     }
-    return { results: [], note: `바코드(${clean}) 정보를 찾지 못했어요. 제품명으로 직접 검색해 주세요` };
+    return { results: [], note: `바코드(${clean}) 정보를 찾지 못했어요. 다시 스캔하거나 제품명으로 직접 검색해 주세요` };
   }
 
   function openBarcodeScanSheetUI(itemIdx, draft, opts) {

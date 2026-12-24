@@ -1,6 +1,6 @@
 {
-  "versionCode": 28,
-  "versionName": "1.1.26",
+  "versionCode": 29,
+  "versionName": "1.1.27",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "식단 메인 바코드 버튼 이동, 바코드 조회 결과 식사 구분 선택·생성 후 바로 추가"
+  "notes": "한국 880 바코드 식약처·HACCP DB(gapjigi) 네이티브 조회 연동, 바코드 버튼 배경색 분리"
 }
