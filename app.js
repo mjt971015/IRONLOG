@@ -14,9 +14,10 @@
   const PFX_BODY = 'wt_body_';
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
+  const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 30;
-  const APP_VERSION_NAME = '1.1.28';
+  const APP_VERSION_CODE = 31;
+  const APP_VERSION_NAME = '1.1.29';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -55,7 +56,7 @@
   const DEFAULT_MEAL_TYPES = ['아침', '점심', '저녁', '간식'];
   let settings = {
     unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true,
-    soundOn: true, vibrateOnSet: false,
+    soundOn: true, vibrateOnSet: false, cycleEnabled: false,
     keepAwake: true, exRestMap: {}, exSort: 'auto',
     geminiKey: '', geminiModel: 'gemini-3.5-flash-lite',
     dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
@@ -503,7 +504,7 @@
   function loadAll() {
     settings = {
       unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true,
-      soundOn: true, vibrateOnSet: false,
+      soundOn: true, vibrateOnSet: false, cycleEnabled: false,
       keepAwake: true, exRestMap: {}, exSort: 'auto',
       geminiKey: '', geminiModel: 'gemini-3.5-flash-lite',
       dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
@@ -2126,6 +2127,296 @@
     });
   }
 
+  // ---- v31: 여성 주기 캘린더 (생리 예정일·배란일·가임기 예상 + 주기별 운동·식단 컨디션 팁) ----
+  const CYCLE_PHASES = {
+    period: { key: 'period', label: '생리기', tip: '무리한 고중량보다 가벼운 운동·스트레칭으로 컨디션을 챙겨 보세요!' },
+    follicular: { key: 'follicular', label: '난포기', tip: '컨디션·근력이 오르는 시기예요. PR이나 고중량 세트에 도전해 보세요!' },
+    ovul: { key: 'ovul', label: '배란·가임기', tip: '체력이 좋은 시기예요. 루틴대로 강도 있게 운동하고 수분을 충분히 챙기세요!' },
+    luteal: { key: 'luteal', label: '황체기', tip: '식욕과 부종이 늘기 쉬워요. 수분·단백질을 챙기고 강도는 살짝 조절해도 좋아요!' },
+  };
+  const CYCLE_DEFAULTS = { lastStart: '', cycleLength: 28, periodLength: 5 };
+
+  function parseCycleDateKey(dk) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dk || ''));
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (isNaN(d.getTime()) || localDateKey(d.getTime()) !== dk) return null;
+    return d;
+  }
+  function cycleDaysBetween(fromKey, toKey) {
+    const a = parseCycleDateKey(fromKey), b = parseCycleDateKey(toKey);
+    if (!a || !b) return 0;
+    return Math.round((b.getTime() - a.getTime()) / 86400000);
+  }
+  function addCycleDays(dk, n) {
+    const d = parseCycleDateKey(dk);
+    if (!d) return dk;
+    d.setDate(d.getDate() + n);
+    return localDateKey(d.getTime());
+  }
+  function normalizeCycleData(obj) {
+    const out = Object.assign({}, CYCLE_DEFAULTS);
+    if (obj && typeof obj === 'object') {
+      if (typeof obj.lastStart === 'string' && parseCycleDateKey(obj.lastStart)) out.lastStart = obj.lastStart;
+      const cl = Math.round(Number(obj.cycleLength));
+      if (Number.isFinite(cl) && cl > 0) out.cycleLength = Math.min(45, Math.max(21, cl));
+      const pl = Math.round(Number(obj.periodLength));
+      if (Number.isFinite(pl) && pl > 0) out.periodLength = Math.min(10, Math.max(2, pl));
+    }
+    return out;
+  }
+  function loadCycleData() {
+    const raw = localStorage.getItem(KEY_CYCLE);
+    return normalizeCycleData(raw ? safeParse(raw, null) : null);
+  }
+  function saveCycleData(data) {
+    const clean = normalizeCycleData(data);
+    localStorage.setItem(KEY_CYCLE, JSON.stringify(clean));
+    return clean;
+  }
+  function getCycleDayInfo(data, dateKey) {
+    if (!data || !data.lastStart) return null;
+    const L = data.cycleLength;
+    const P = data.periodLength;
+    const diff = cycleDaysBetween(data.lastStart, dateKey);
+    const day = ((diff % L) + L) % L + 1;
+    // 예상 배란일 = 다음 생리 예정일 - 14일 → 주기 (L-13)일차 (28일 주기면 15일차)
+    const ovDay = L - 13;
+    const fertStartDay = ovDay - 5;
+    const fertEndDay = ovDay + 1;
+    const isPeriod = day <= P;
+    const isFertile = day >= fertStartDay && day <= fertEndDay;
+    const isOvul = day === ovDay;
+    let phase = 'luteal';
+    if (isPeriod) phase = 'period';
+    else if (isFertile) phase = 'ovul';
+    else if (day < fertStartDay) phase = 'follicular';
+    return { day, ovDay, isPeriod, isFertile, isOvul, phase };
+  }
+  function getCycleSummary(data, todayKey) {
+    if (!data || !data.lastStart) return null;
+    const L = data.cycleLength;
+    let k = Math.floor(cycleDaysBetween(data.lastStart, todayKey) / L) + 1;
+    if (k < 1) k = 1;
+    const nextStart = addCycleDays(data.lastStart, k * L);
+    const ovulationKey = addCycleDays(nextStart, -14);
+    const fertileStartKey = addCycleDays(ovulationKey, -5);
+    const fertileEndKey = addCycleDays(ovulationKey, 1);
+    const cur = getCycleDayInfo(data, todayKey);
+    return {
+      nextStart,
+      dDay: cycleDaysBetween(todayKey, nextStart),
+      ovulationKey, fertileStartKey, fertileEndKey,
+      cur, phase: CYCLE_PHASES[cur.phase],
+    };
+  }
+  function fmtCycleMD(dk) {
+    return String(dk || '').slice(5);
+  }
+  function buildCyclePillHtml() {
+    const data = loadCycleData();
+    let phaseHtml = '';
+    if (data.lastStart) {
+      const sum = getCycleSummary(data, localDateKey(Date.now()));
+      if (sum && sum.phase) phaseHtml = `<span class="cycle-pill-phase">${esc(sum.phase.label)}</span>`;
+    }
+    return `
+      <div class="cycle-entry-row">
+        <button class="cycle-pill" id="diet-cycle-btn" aria-label="주기 캘린더 열기">
+          <span class="cycle-pill-dot" aria-hidden="true"></span>
+          <span>주기 캘린더</span>
+          ${phaseHtml}
+          <span class="cycle-pill-chev" aria-hidden="true">›</span>
+        </button>
+      </div>`;
+  }
+
+  // ---- v31: 여성 주기 캘린더 Sheet ----
+  function openCycleSheet() {
+    let data = loadCycleData();
+    const now = new Date();
+    let calY = now.getFullYear();
+    let calM = now.getMonth();
+    openSheet('주기 캘린더', `<div id="cycle-body"></div>`, (body) => {
+      const wrap = body.querySelector('#cycle-body');
+      if (!wrap) return;
+      wrap.innerHTML = `
+        <div class="cy-input-card">
+          <div class="cy-input-row">
+            <label for="cy-last">마지막 생리 시작일</label>
+            <input type="date" class="input cy-date-input" id="cy-last" value="${esc(data.lastStart)}">
+          </div>
+          <div class="cy-input-grid">
+            <div class="cy-input-field">
+              <label for="cy-len">평균 주기 길이</label>
+              <div class="cy-num-wrap">
+                <input type="number" class="input cy-num-input" id="cy-len" min="21" max="45" step="1" inputmode="numeric" value="${data.cycleLength}">
+                <span>일</span>
+              </div>
+            </div>
+            <div class="cy-input-field">
+              <label for="cy-period">평균 생리 기간</label>
+              <div class="cy-num-wrap">
+                <input type="number" class="input cy-num-input" id="cy-period" min="2" max="10" step="1" inputmode="numeric" value="${data.periodLength}">
+                <span>일</span>
+              </div>
+            </div>
+          </div>
+          <div class="cy-save-hint" id="cy-save-hint"></div>
+        </div>
+        <div id="cy-summary"></div>
+        <div class="cy-cal-card">
+          <div class="cy-cal-head">
+            <button type="button" class="cal-nav-btn" id="cy-prev" aria-label="이전 달">‹</button>
+            <div class="cy-cal-title" id="cy-cal-title"></div>
+            <button type="button" class="cal-nav-btn" id="cy-next" aria-label="다음 달">›</button>
+          </div>
+          <div class="cy-weekdays">
+            ${['일', '월', '화', '수', '목', '금', '토'].map((w, i) => `<div class="cy-weekday ${i === 0 ? 'sun' : ''}">${w}</div>`).join('')}
+          </div>
+          <div class="cy-grid" id="cy-grid" role="grid"></div>
+          <div class="cy-legend">
+            <span><i class="cy-lg cy-lg-period"></i>생리 예정·기간</span>
+            <span><i class="cy-lg cy-lg-fertile"></i>가임기 예상</span>
+            <span><i class="cy-lg cy-lg-ovul"></i>배란일 예상</span>
+            <span><i class="cy-lg cy-lg-today"></i>오늘</span>
+          </div>
+        </div>
+        <div class="cy-disclaimer">날짜 기반 참고 예측이며, 의학적 진단이나 피임 목적의 정확성을 보장하지 않습니다.</div>
+      `;
+
+      const renderSummary = () => {
+        const el = wrap.querySelector('#cy-summary');
+        if (!el) return;
+        const todayKey = localDateKey(Date.now());
+        const sum = getCycleSummary(data, todayKey);
+        if (!sum) {
+          el.innerHTML = `
+            <div class="cy-summary-card cy-empty">
+              <div class="cy-empty-title">마지막 생리 시작일을 입력해 주세요</div>
+              <div class="cy-empty-sub">입력하면 오늘의 주기 단계와 다음 생리 예정일·예상 배란일·가임기를 바로 알려 드려요.</div>
+            </div>`;
+          return;
+        }
+        const ph = sum.phase;
+        el.innerHTML = `
+          <div class="cy-summary-card phase-${ph.key}">
+            <div class="cy-summary-top">
+              <div>
+                <div class="cy-summary-kicker">오늘의 주기</div>
+                <div class="cy-summary-day">주기 ${sum.cur.day}일차</div>
+              </div>
+              <span class="cy-badge ${ph.key}">${esc(ph.label)}</span>
+            </div>
+            <div class="cy-dates">
+              <div class="cy-date-item cy-date-period">
+                <span class="cy-date-label">다음 생리 예정일</span>
+                <span class="cy-date-value">${esc(sum.nextStart)}<span class="cy-dday">D-${sum.dDay}</span></span>
+              </div>
+              <div class="cy-date-item">
+                <span class="cy-date-label">예상 배란일</span>
+                <span class="cy-date-value">${esc(sum.ovulationKey)}</span>
+              </div>
+              <div class="cy-date-item">
+                <span class="cy-date-label">예상 가임기</span>
+                <span class="cy-date-value">${esc(fmtCycleMD(sum.fertileStartKey))} ~ ${esc(fmtCycleMD(sum.fertileEndKey))}</span>
+              </div>
+            </div>
+            <div class="cy-tip">
+              <span class="cy-tip-label">오늘의 운동·식단 팁</span>
+              <span class="cy-tip-text">${esc(ph.tip)}</span>
+            </div>
+          </div>`;
+      };
+
+      const pad2 = x => String(x).padStart(2, '0');
+      const renderCal = () => {
+        const title = wrap.querySelector('#cy-cal-title');
+        const grid = wrap.querySelector('#cy-grid');
+        if (title) title.textContent = `${calY}년 ${calM + 1}월`;
+        if (!grid) return;
+        const todayKey = localDateKey(Date.now());
+        const firstDow = new Date(calY, calM, 1).getDay();
+        const daysInMonth = new Date(calY, calM + 1, 0).getDate();
+        let cells = '';
+        for (let i = 0; i < firstDow; i++) cells += `<div class="cy-day empty"></div>`;
+        for (let d = 1; d <= daysInMonth; d++) {
+          const dk = `${calY}-${pad2(calM + 1)}-${pad2(d)}`;
+          const info = data.lastStart ? getCycleDayInfo(data, dk) : null;
+          const cls = ['cy-day'];
+          if (info) {
+            if (info.isFertile) cls.push('is-fertile');
+            if (info.isPeriod) cls.push('is-period');
+            if (info.isOvul) cls.push('is-ovul');
+          }
+          if (dk === todayKey) cls.push('is-today');
+          const marks = [];
+          if (info) {
+            if (info.isPeriod) marks.push('생리 예정');
+            if (info.isOvul) marks.push('배란일 예상');
+            else if (info.isFertile) marks.push('가임기 예상');
+          }
+          const label = `${calY}년 ${calM + 1}월 ${d}일${marks.length ? ' · ' + marks.join(' · ') : ''}${dk === todayKey ? ' · 오늘' : ''}`;
+          cells += `<div class="${cls.join(' ')}" role="gridcell" aria-label="${esc(label)}">
+            <span class="cy-day-num">${d}</span>
+            ${info && info.isOvul ? '<span class="cy-star" aria-hidden="true">★</span>' : ''}
+          </div>`;
+        }
+        grid.innerHTML = cells;
+      };
+
+      const lastEl = wrap.querySelector('#cy-last');
+      const lenEl = wrap.querySelector('#cy-len');
+      const perEl = wrap.querySelector('#cy-period');
+      const hintEl = wrap.querySelector('#cy-save-hint');
+      let hintTimer = null;
+      const showHint = (msg) => {
+        if (!hintEl) return;
+        hintEl.textContent = msg || '';
+        clearTimeout(hintTimer);
+        if (msg) hintTimer = setTimeout(() => { if (hintEl.isConnected) hintEl.textContent = ''; }, 2200);
+      };
+      const applyInputs = (showSaved) => {
+        let len = Math.round(Number(lenEl.value));
+        let per = Math.round(Number(perEl.value));
+        let note = '';
+        if (!Number.isFinite(len) || len <= 0) len = data.cycleLength;
+        if (len < 21 || len > 45) {
+          len = Math.min(45, Math.max(21, len));
+          lenEl.value = String(len);
+          note = '평균 주기 길이는 21~45일로 맞췄어요';
+        }
+        if (!Number.isFinite(per) || per <= 0) per = data.periodLength;
+        if (per < 2 || per > 10) {
+          per = Math.min(10, Math.max(2, per));
+          perEl.value = String(per);
+          note = '평균 생리 기간은 2~10일로 맞췄어요';
+        }
+        const last = parseCycleDateKey(lastEl.value) ? lastEl.value : '';
+        data = saveCycleData({ lastStart: last, cycleLength: len, periodLength: per });
+        if (note) showHint(note);
+        else if (showSaved) showHint(data.lastStart ? '변경 사항이 자동 저장됐어요' : '');
+        renderSummary();
+        renderCal();
+      };
+      lastEl.onchange = () => applyInputs(true);
+      lenEl.onchange = () => applyInputs(true);
+      perEl.onchange = () => applyInputs(true);
+      lenEl.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); lenEl.blur(); } };
+      perEl.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); perEl.blur(); } };
+      wrap.querySelector('#cy-prev').onclick = () => {
+        calM--; if (calM < 0) { calM = 11; calY--; }
+        renderCal();
+      };
+      wrap.querySelector('#cy-next').onclick = () => {
+        calM++; if (calM > 11) { calM = 0; calY++; }
+        renderCal();
+      };
+      renderSummary();
+      renderCal();
+    });
+  }
+
   // ---- Settings & Strong CSV Import/Export ----
   function openSettingsSheet() {
     openSheet('설정 & Strong 데이터', `
@@ -2187,6 +2478,18 @@
         </label>
       </div>
       <hr class="setting-divider">
+      <div class="field" style="margin-bottom:0;">
+        <label>여성 주기 캘린더</label>
+        <label class="chk-row" for="set-cycle-enabled">
+          <div>
+            <div style="font-size:14.5px;font-weight:650;">주기 캘린더 표시</div>
+            <div style="font-size:12px;color:var(--quiet);margin-top:2px;">생리 예정일·배란일·가임기 예상과 주기별 운동·식단 팁을 식단 탭에 표시</div>
+          </div>
+          <input type="checkbox" class="chk-box" id="set-cycle-enabled" ${settings.cycleEnabled === true ? 'checked' : ''}>
+        </label>
+        ${settings.cycleEnabled === true ? `<button type="button" class="btn block" id="set-cycle-open" style="margin-top:8px;">주기 캘린더 열기</button>` : ''}
+      </div>
+      <hr class="setting-divider">
       <div style="margin:0 0 8px;font-size:13.5px;font-weight:700;">AI 식단 분석 (Gemini API)</div>
       <p style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin:0 0 10px;">
         Google AI Studio 무료 API 키를 넣으면 음식 사진 촬영·등록 즉시 종류·양·칼로리·탄단지를 자동 분석해요. 키는 이 기기 안에만 저장됩니다.
@@ -2211,7 +2514,7 @@
       <hr class="setting-divider">
       <div style="margin:0 0 8px;font-size:13.5px;font-weight:700;">통합 백업 / 복원 (운동 + 식단 + 즐겨찾기)</div>
       <p style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin:0 0 12px;">
-        운동 기록·루틴·직접 추가한 기구·식단·자주 먹는 식단·체성분·종목별 휴식시간을 한 파일(JSON)으로 저장해요. (Gemini API 키는 보안을 위해 제외됩니다)
+        운동 기록·루틴·직접 추가한 기구·식단·자주 먹는 식단·체성분·주기 캘린더·종목별 휴식시간을 한 파일(JSON)으로 저장해요. (Gemini API 키는 보안을 위해 제외됩니다)
       </p>
       <div style="display:flex;gap:8px;">
         <button class="btn accent block" id="json-export-btn">${glyph('download', 'glyph-sm')} 백업 저장</button>
@@ -2302,6 +2605,16 @@
           showToast('세트 체크 시 짧게 진동할게요');
         } else showToast('세트 체크 진동을 껐어요');
       };
+      const cycleToggle = body.querySelector('#set-cycle-enabled');
+      if (cycleToggle) cycleToggle.onchange = (e) => {
+        settings.cycleEnabled = !!e.target.checked;
+        saveSettings();
+        openSettingsSheet();
+        renderApp();
+        showToast(settings.cycleEnabled ? '식단 탭에 주기 캘린더를 표시할게요' : '주기 캘린더 표시를 껐어요');
+      };
+      const cycleOpenBtn = body.querySelector('#set-cycle-open');
+      if (cycleOpenBtn) cycleOpenBtn.onclick = () => openCycleSheet();
       body.querySelector('#set-gemini-save').onclick = () => {
         settings.geminiKey = body.querySelector('#set-gemini-key').value.trim();
         saveSettings();
@@ -2348,6 +2661,8 @@
         payload.data[k] = localStorage.getItem(k);
       }
     }
+    const cycleRaw = localStorage.getItem(KEY_CYCLE);
+    if (cycleRaw != null) payload.data[KEY_CYCLE] = cycleRaw;
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2374,6 +2689,7 @@
         const cntDiet = keys.filter(k => k.startsWith(PFX_DIET)).length;
         const cntDFav = keys.filter(k => k.startsWith(PFX_DIET_FAV)).length;
         const cntBody = keys.filter(k => k.startsWith(PFX_BODY)).length;
+        const hasCycle = keys.includes(KEY_CYCLE);
         openSheet('통합 백업 복원', `
           <p style="font-size:13.5px;line-height:1.55;margin:0 0 12px;">
             아래 백업 데이터를 기기에 복원할까요?<br>
@@ -2383,7 +2699,8 @@
             운동 기록: <b>${cntLogs}회</b><br>
             루틴 템플릿: <b>${cntTpls}개</b><br>
             식단 기록: <b>${cntDiet}건</b> · 자주 먹는 식단: <b>${cntDFav}개</b><br>
-            체성분 기록: <b>${cntBody}일</b>
+            체성분 기록: <b>${cntBody}일</b><br>
+            주기 캘린더: <b>${hasCycle ? '포함' : '없음'}</b>
           </div>
           <div style="display:flex;gap:8px;">
             <button class="btn block" id="jb-cancel">취소</button>
@@ -2401,7 +2718,7 @@
             const allowed = [PFX_TPL, PFX_LOG, PFX_CUSTOM, PFX_FAV, PFX_DIET, PFX_DIET_FAV, PFX_BODY];
             let count = 0;
             keys.forEach(k => {
-              if (allowed.some(p => k.startsWith(p)) && parsed.data[k] != null) {
+              if ((k === KEY_CYCLE || allowed.some(p => k.startsWith(p))) && parsed.data[k] != null) {
                 localStorage.setItem(k, String(parsed.data[k]));
                 count++;
               }
@@ -5717,6 +6034,10 @@
           <input type="number" class="input" id="bp-age" placeholder="나이" value="${esc(p.age)}" style="width:92px;text-align:right;padding:8px 10px;">
         </div>
       </div>
+      <div class="cycle-calc-hint hidden" id="bp-cycle-hint">
+        <span class="cycle-calc-hint-text" id="bp-cycle-hint-text"></span>
+        <button type="button" class="btn" id="bp-cycle-btn"></button>
+      </div>
       <div class="calc-grid-2">
         <div class="field" style="margin-bottom:8px;"><label>키 (cm)</label><input type="number" step="0.1" class="input" id="bp-h" placeholder="예: 178" value="${esc(p.height)}"></div>
         <div class="field" style="margin-bottom:8px;"><label>현재 체중 (kg)</label><input type="number" step="0.1" class="input" id="bp-w" placeholder="예: 76" value="${esc(p.weight)}"></div>
@@ -5780,6 +6101,22 @@
         if (m) m.classList.toggle('primary', p.sex === 'M');
         if (f) f.classList.toggle('primary', p.sex === 'F');
       };
+      const updateCycleHint = () => {
+        const hint = body.querySelector('#bp-cycle-hint');
+        if (!hint) return;
+        const isFemale = p.sex === 'F';
+        hint.classList.toggle('hidden', !isFemale);
+        if (!isFemale) return;
+        const txt = body.querySelector('#bp-cycle-hint-text');
+        const btn = body.querySelector('#bp-cycle-btn');
+        if (settings.cycleEnabled === true) {
+          if (txt) txt.innerHTML = '<b>주기 캘린더가 켜져 있어요.</b> 식단 탭에서 생리·배란·가임기와 컨디션 팁을 볼 수 있어요.';
+          if (btn) btn.textContent = '주기 캘린더 열기';
+        } else {
+          if (txt) txt.innerHTML = '<b>여성 선택</b> — 주기 캘린더를 켜면 생리 예정일·배란일·가임기와 컨디션 팁을 볼 수 있어요.';
+          if (btn) btn.textContent = '주기 캘린더 켜기';
+        }
+      };
       const updateCalcBox = (skipWeekInputSync) => {
         const c = calcMacroTargets(p);
         const wrap = body.querySelector('#bp-result-wrap');
@@ -5817,6 +6154,7 @@
           const active = v === 'rec' ? !(customWeeks >= 1) : (customWeeks >= 1 && Number(v) === customWeeks);
           chip.classList.toggle('active', active);
         });
+        updateCycleHint();
       };
       const applyInbody = (data, source) => {
         if (!data || typeof data !== 'object') return 0;
@@ -5847,6 +6185,12 @@
           if (ageEl) ageEl.value = p.age;
         }
         if (data.sex === 'M' || data.sex === 'F') { p.sex = data.sex; syncSexButtons(); n++; }
+        if (data.sex === 'F' && settings.cycleEnabled !== true) {
+          settings.cycleEnabled = true;
+          saveSettings();
+          renderApp();
+          showToast('여성 선택 — 식단 탭에 주기 캘린더를 켰어요');
+        }
         if (n > 0) updateCalcBox();
         return n;
       };
@@ -5904,7 +6248,28 @@
       };
 
       body.querySelector('#bp-sex-m').onclick = () => { p.sex = 'M'; syncSexButtons(); updateCalcBox(); };
-      body.querySelector('#bp-sex-f').onclick = () => { p.sex = 'F'; syncSexButtons(); updateCalcBox(); };
+      body.querySelector('#bp-sex-f').onclick = () => {
+        p.sex = 'F'; syncSexButtons(); updateCalcBox();
+        if (settings.cycleEnabled !== true) {
+          settings.cycleEnabled = true;
+          saveSettings();
+          renderApp();
+          updateCalcBox();
+          showToast('여성 선택 — 식단 탭에 주기 캘린더를 켰어요');
+        }
+      };
+      const cycleHintBtn = body.querySelector('#bp-cycle-btn');
+      if (cycleHintBtn) cycleHintBtn.onclick = () => {
+        if (settings.cycleEnabled !== true) {
+          settings.cycleEnabled = true;
+          saveSettings();
+          renderApp();
+          updateCalcBox();
+          showToast('식단 탭에 주기 캘린더를 표시할게요');
+        } else {
+          openCycleSheet();
+        }
+      };
       const bind = (id, key) => {
         const el = body.querySelector(id);
         if (el) el.oninput = (e) => { p[key] = e.target.value; updateCalcBox(); };
@@ -6018,6 +6383,7 @@
         </div>
         <button class="icon-btn fill" id="diet-next-day" style="width:36px;height:36px;" aria-label="다음 날짜">›</button>
       </div>
+      ${settings.cycleEnabled === true ? buildCyclePillHtml() : ''}
 
       <section class="hero-card diet-hero-card">
         <div class="diet-hero-top">
@@ -6621,6 +6987,8 @@
       document.getElementById('diet-next-day').onclick = () => { dietDate = shiftDateKey(dietDate, 1); renderApp(); };
       const dietCalBtn = document.getElementById('diet-cal-btn');
       if (dietCalBtn) dietCalBtn.onclick = openDietCalendarSheet;
+      const dietCycleBtn = document.getElementById('diet-cycle-btn');
+      if (dietCycleBtn) dietCycleBtn.onclick = openCycleSheet;
       document.getElementById('diet-goal-btn').onclick = openDietGoalSheet;
       const dietGoalCalcBtn = document.getElementById('diet-goal-calc-btn');
       if (dietGoalCalcBtn) dietGoalCalcBtn.onclick = openDietGoalSheet;
