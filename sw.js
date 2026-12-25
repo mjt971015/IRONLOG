@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ironlog-v50';
+const CACHE_NAME = 'ironlog-v51';
 const ASSETS = [
  './',
  './index.html',

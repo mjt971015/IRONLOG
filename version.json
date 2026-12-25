@@ -1,6 +1,6 @@
 {
-  "versionCode": 50,
-  "versionName": "1.1.48",
+  "versionCode": 51,
+  "versionName": "1.1.49",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "스탠딩 사이드 래터럴 머신 실제 동작(기둥 마주보기·오버그립) 반영 · 정렬 버튼 탭 즉시 순환 변경"
+  "notes": "스탠딩 사이드 래터럴 머신 일러스트 수정(쇼츠 기준 측면 3/4·허리~가슴 앞 궤적)"
 }
