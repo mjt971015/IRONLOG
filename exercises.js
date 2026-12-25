@@ -167,7 +167,7 @@ window.BUILTIN_EXERCISES = [
   ['sh_33', '케이블 외회전 (로테이터 커프)', 'Cable External Rotation', 'shoulders', 'cable', '회전근개', '어깨재활 외회전', 'wr'],
   ['sh_34', '푸시 프레스', 'Push Press', 'shoulders', 'barbell', '전면 삼각근/전신', '푸쉬프레스', 'wr'],
   ['sh_35', '스탠딩 리어 델트 머신', 'Standing Rear Delt Machine', 'shoulders', 'machine_pin', '후면 삼각근', '스탠딩리어델트 스탠딩후면어깨 후면삼각근머신', 'wr'],
-  ['sh_36', '스탠딩 사이드 래터럴 머신 (패드형)', 'Standing Lateral Raise Machine', 'shoulders', 'machine_pin', '측면 삼각근', '스탠딩사레레머신 패드사레레', 'wr'],
+  ['sh_36', '스탠딩 사이드 래터럴 머신', 'Standing Lateral Raise Machine', 'shoulders', 'machine_pin', '측면 삼각근', '뉴텍스탠딩사레레 스탠딩사레레머신 사이드래터럴', 'wr'],
   ['sh_37', '플레이트 업라이트 로우 머신', 'Plate-Loaded Upright Row Machine', 'shoulders', 'machine_plate', '측면 삼각근/승모근', '업라이트로우머신 머신업라이트', 'wr'],
   ['sh_38', '4방향 넥 머신', '4-Way Neck Machine', 'shoulders', 'machine_pin', '목/상부 승모근', '넥머신 목운동 4웨이넥', 'wr'],
 

@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 48;
-  const APP_VERSION_NAME = '1.1.46';
+  const APP_VERSION_CODE = 49;
+  const APP_VERSION_NAME = '1.1.47';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 

@@ -1,6 +1,6 @@
 {
-  "versionCode": 48,
-  "versionName": "1.1.46",
+  "versionCode": 49,
+  "versionName": "1.1.47",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "웨이트 기구 25종 추가 (머신 289종) · 25종 해부학 일러스트 추가"
+  "notes": "스탠딩 사이드 래터럴 머신(뉴텍형) 일러스트·명칭 수정"
 }
