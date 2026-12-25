@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 46;
-  const APP_VERSION_NAME = '1.1.44';
+  const APP_VERSION_CODE = 47;
+  const APP_VERSION_NAME = '1.1.45';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -265,6 +265,53 @@
         // 금속 락 클링크: triangle 1620Hz, gain 0.045, 0.036s 감쇠
         playTone(ctx, 1620, t2, 0.036, { type: 'triangle', gain: 0.045, attack: 0.002 });
       }
+    } catch {}
+  }
+
+  // ---- v47: 운동 추가 시트 종목 선택/해제 효과음 — 4A '묵직한 띠링 업' ----
+  // 선택 ON : 330Hz(E4) → 494Hz(B4) 중저음 상승 2음 (배음 660/988Hz 각각 0.24/0.22배, 빠른 감쇠)
+  // 선택 OFF: 440Hz(A4) → 294Hz(D4) 낮은 하강 2음, 0.72배 볼륨으로 차분하게 닫힘
+  // attack 1-exp(-t*500), decay exp(-t*26 / -t*22) — 기존 알림 마스터 게인(alertVolume)을 그대로 통과한다.
+  function playExerciseSelectSound(selected) {
+    if (!settings.soundOn) return;
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    try {
+      const on = !!selected;
+      const t0 = ctx.currentTime + 0.01;
+      const voices = on
+        ? [
+            { freq: 330, delay: 0.000, dur: 0.18, decay: 26, overtone: 0.24 },
+            { freq: 494, delay: 0.055, dur: 0.22, decay: 22, overtone: 0.22 },
+          ]
+        : [
+            { freq: 440, delay: 0.000, dur: 0.16, decay: 26, overtone: 0 },
+            { freq: 294, delay: 0.050, dur: 0.20, decay: 22, overtone: 0 },
+          ];
+      const volScale = on ? 1 : 0.72;
+      voices.forEach((v) => {
+        const start = t0 + v.delay;
+        const layer = (freq, mul, decayK) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, start);
+          const steps = Math.max(45, Math.round(v.dur * 4000)); // 0.25ms 해상도 — 빠른 어택(500/s)을 정확히 담는다
+          const curve = new Float32Array(steps + 1);
+          for (let k = 0; k <= steps; k++) {
+            const tt = (k / steps) * v.dur;
+            const env = (1 - Math.exp(-tt * 500)) * Math.exp(-tt * decayK);
+            curve[k] = Math.max(0.0001, env * 0.3 * volScale * mul);
+          }
+          g.gain.setValueCurveAtTime(curve, start, v.dur);
+          osc.connect(g);
+          g.connect(getMasterInput(ctx));
+          osc.start(start);
+          osc.stop(start + v.dur + 0.02);
+        };
+        layer(v.freq, 1, v.decay);
+        if (v.overtone > 0) layer(v.freq * 2, v.overtone, v.decay * 1.5); // 빠른 감쇠 배음
+      });
     } catch {}
   }
 
@@ -892,6 +939,91 @@
     next.autoW = true;
     return true;
   }
+  // ---- v47: 전 세트 완료 / + 세트 추가 시 직전 수행 횟수 자동 복사 ----
+  // wr·cardio는 r(횟수·거리/Lv), 시간 모드는 초(w)가 횟수에 해당한다(r은 메모).
+  // 비어 있거나 0 또는 autoR:true인 칸만 채우고, 사용자가 직접 입력·수정한 값은 절대 덮어쓰지 않는다.
+  function repCopyFieldForMode(meta) {
+    return (meta && meta.mode === 'time') ? 'w' : 'r';
+  }
+  function findRepAnchor(item, maxIdx) {
+    const sets = (item && item.sets) || [];
+    const limit = Math.min(typeof maxIdx === 'number' ? maxIdx : sets.length - 1, sets.length - 1);
+    const field = repCopyFieldForMode(getEx(item.id) || { mode: 'wr' });
+    const hasVal = (set) => set && Number(String(set[field] == null ? '' : set[field]).trim()) > 0;
+    for (let i = limit; i >= 0; i--) if (sets[i] && sets[i].done && hasVal(sets[i])) return { idx: i, set: sets[i], field };
+    for (let i = limit; i >= 0; i--) if (hasVal(sets[i])) return { idx: i, set: sets[i], field };
+    return null;
+  }
+  // 세트 완료(✓) 직후: 바로 다음 미완료 세트가 비어 있거나 0 또는 autoR이면 방금 완료한 세트의 횟수를 복사
+  function applyRepFromCompletedSet(item, sIdx) {
+    const meta = getEx(item.id) || { mode: 'wr' };
+    const sets = item.sets || [];
+    const s = sets[sIdx];
+    const next = sets[sIdx + 1];
+    if (!s || !next || next.done) return false;
+    const field = repCopyFieldForMode(meta);
+    const srcStr = String(s[field] == null ? '' : s[field]).trim();
+    if (!(Number(srcStr) > 0)) return false;
+    if (isFilledSetValue(next[field]) && next.autoR !== true) return false; // 직접 입력한 값은 보존
+    if (next[field] === srcStr && next.autoR === true) return false;
+    next[field] = srcStr;
+    next.autoR = true;
+    return true;
+  }
+  // + 세트 추가: 직전 완료(없으면 직전 입력) 세트의 횟수를 새 세트에 자동 복사
+  function applyRepToAddedSet(item, targetIdx) {
+    const sets = item.sets || [];
+    const target = sets[targetIdx];
+    if (!target) return false;
+    const anchor = findRepAnchor(item, targetIdx - 1);
+    if (!anchor) return false;
+    const srcStr = String(anchor.set[anchor.field] == null ? '' : anchor.set[anchor.field]).trim();
+    if (!(Number(srcStr) > 0)) return false;
+    target[anchor.field] = srcStr;
+    target.autoR = true;
+    return true;
+  }
+  // ---- v47: kg/회 입력칸 탭 시 숫자 전체 선택 (Android WebView 호환) ----
+  // Android WebView/Chromium은 <input type=number>에서 .select()·setSelectionRange가 무시되므로
+  // type=text + inputmode로 바꾸고, 포커스 직후 첫 mouseup/pointerup이 선택을 풀지 않도록 1회 막는다.
+  function sanitizeSetNumberInput(raw) {
+    let v = String(raw == null ? '' : raw).replace(/[^\d.]/g, '');
+    const dot = v.indexOf('.');
+    if (dot >= 0) v = v.slice(0, dot + 1) + v.slice(dot + 1).replace(/\./g, '');
+    return v;
+  }
+  function selectAllSetInput(inp) {
+    try {
+      if (!inp || !inp.value) return;
+      if (Number(inp.value) === 0) return; // placeholder·0 상태는 그대로 입력
+      inp.select();
+      if (typeof inp.setSelectionRange === 'function') inp.setSelectionRange(0, inp.value.length);
+    } catch {}
+  }
+  function bindSetInputSelectAll(inp) {
+    if (!inp) return;
+    let pendingUp = false;
+    let timers = [];
+    const clearTimers = () => { timers.forEach(t => clearTimeout(t)); timers = []; };
+    inp.addEventListener('focus', () => {
+      if (!inp.value || Number(inp.value) === 0) { pendingUp = false; return; }
+      pendingUp = true;
+      const run = () => selectAllSetInput(inp);
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+      timers.push(setTimeout(run, 0));
+      timers.push(setTimeout(run, 40));
+    });
+    const blockUp = (e) => {
+      if (!pendingUp) return;
+      pendingUp = false;
+      e.preventDefault(); // 포커스 직후 첫 mouseup/pointerup이 전체 선택을 풀지 않도록
+      selectAllSetInput(inp);
+      timers.push(setTimeout(() => selectAllSetInput(inp), 0));
+    };
+    inp.addEventListener('mouseup', blockUp);
+    inp.addEventListener('pointerup', blockUp);
+    inp.addEventListener('blur', () => { pendingUp = false; clearTimers(); });
+  }
 
   // ---- Start / Manage Workout ----
   function getTimeOfDayWorkoutName(date) {
@@ -1420,8 +1552,8 @@
           <div class="set-row ${s.done ? 'done' : ''}" data-ex="${exIdx}" data-set="${sIdx}">
             <button class="set-type-btn ${s.type}" data-act="type" title="세트 유형 선택">${label}</button>
             ${prevCell}
-            <input class="set-input" type="number" step="0.5" inputmode="decimal" data-field="w" value="${esc(s.w)}" placeholder="0">
-            <input class="set-input" type="${isTime ? 'text' : 'number'}" step="1" inputmode="${isTime ? 'text' : 'numeric'}" data-field="r" value="${esc(s.r)}" placeholder="0">
+            <input class="set-input" type="text" inputmode="decimal" autocomplete="off" data-field="w" value="${esc(s.w)}" placeholder="0">
+            <input class="set-input" type="text" inputmode="${isTime ? 'text' : 'numeric'}" autocomplete="off" data-field="r" value="${esc(s.r)}" placeholder="0">
             <button class="set-rpe-btn ${s.rpe ? 'has-val' : ''}" data-act="rpe" title="RPE 선택">${s.rpe ? esc(s.rpe) : '-'}</button>
             <div class="set-check-wrap">
               <button class="set-check-btn" data-act="done" aria-label="세트 완료">${glyph('check', 'glyph-sm')}</button>
@@ -1683,6 +1815,7 @@
         const last = item.sets[item.sets.length - 1];
         const nextSet = { type: 'N', w: last ? last.w : '', r: last ? last.r : '', done: false };
         if (last && last.autoW && !last.done) nextSet.autoW = true; // v45: 자동 채움 값 성격 유지
+        if (last && last.autoR && !last.done) nextSet.autoR = true;
         item.sets.push(nextSet);
         // v45: 증량 설정(없음=그대로 복사 포함) 시 새로 추가하는 세트에 직전 수행 무게 기준 목표 무게 자동 입력
         const addPct = getIncPct(item);
@@ -1695,6 +1828,8 @@
             if (incW > 0) { nextSet.w = formatWeightNumber(incW); nextSet.autoW = true; }
           }
         }
+        // v47: 직전 완료(없으면 직전 입력) 세트의 횟수도 새 세트에 자동 복사
+        applyRepToAddedSet(item, item.sets.length - 1);
         saveActive();
         renderLogger();
         syncActiveNotification();
@@ -1813,6 +1948,7 @@
             if (!cardIsTime) s.r = pv.r != null ? String(pv.r) : '';
             else if (pv.r != null && String(pv.r).trim() !== '') s.r = String(pv.r);
             delete s.autoW;
+            delete s.autoR;
             clearSetRowError(row);
             const wInp = row.querySelector('input[data-field="w"]');
             if (wInp) wInp.value = s.w;
@@ -1827,9 +1963,18 @@
           };
         }
         row.querySelectorAll('input').forEach(inp => {
+          bindSetInputSelectAll(inp); // v47: 탭 시 숫자 전체 선택
           inp.oninput = () => {
-            s[inp.dataset.field] = inp.value;
+            const field = inp.dataset.field;
+            // v47: type=text 전환 후에도 숫자만 남긴다 (음수·문자·중복 소수점 제거, 시간 모드 메모는 그대로)
+            if (field === 'w' || !cardIsTime) {
+              const cleaned = sanitizeSetNumberInput(inp.value);
+              if (cleaned !== inp.value) inp.value = cleaned;
+            }
+            s[field] = inp.value;
             delete s.autoW;
+            // v47: 사용자가 직접 입력·수정한 횟수(시간 모드는 초)는 자동 복사가 덮어쓰지 않는다
+            if ((field === 'r' && !cardIsTime) || (field === 'w' && cardIsTime)) s.autoR = false;
             clearSetRowError(row);
             saveActive();
             scheduleNativeNotifSync();
@@ -1855,8 +2000,11 @@
           }
           s.done = !s.done;
           if (s.done) delete s.autoW;
+          if (s.done) delete s.autoR;
           // v44: 증량 설정 시 방금 완료한 세트 무게 × (1 + %)를 바로 다음 빈 세트에 자동 입력
           if (s.done) applyIncFromCompletedSet(item, sIdx);
+          // v47: 방금 완료한 세트의 횟수도 바로 다음 빈 세트에 자동 복사
+          if (s.done) applyRepFromCompletedSet(item, sIdx);
           // 빈 값은 이전 기록으로 채우지 않는다. 그대로 두면 완료 저장 시 0으로 처리된다.
           saveActive();
           if (s.done) {
@@ -2122,11 +2270,14 @@
         btn.onclick = () => {
           const id = btn.dataset.id;
           if (opts.multi) {
-            if (picked.has(id)) picked.delete(id);
+            const removing = picked.has(id);
+            if (removing) picked.delete(id);
             else picked.add(id);
+            playExerciseSelectSound(!removing); // v47: 선택 ON/OFF 효과음
             renderBody(body);
             updateBtn(body);
           } else {
+            playExerciseSelectSound(true);
             closeSheet();
             opts.onPick([id]);
           }

@@ -1,6 +1,6 @@
 {
-  "versionCode": 46,
-  "versionName": "1.1.44",
+  "versionCode": 47,
+  "versionName": "1.1.45",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "칼로리 계산기 활동량 분리(평소 생활 활동량 + 주간 운동 횟수)로 좌식 직장인 기준 현실화"
+  "notes": "다음 세트 횟수 자동 복사, 중량·횟수 탭 시 숫자 전체 선택, 운동 선택 효과음(묵직한 2음)"
 }
