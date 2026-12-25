@@ -1,6 +1,6 @@
 {
-  "versionCode": 49,
-  "versionName": "1.1.47",
+  "versionCode": 50,
+  "versionName": "1.1.48",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "스탠딩 사이드 래터럴 머신(뉴텍형) 일러스트·명칭 수정"
+  "notes": "스탠딩 사이드 래터럴 머신 실제 동작(기둥 마주보기·오버그립) 반영 · 정렬 버튼 탭 즉시 순환 변경"
 }

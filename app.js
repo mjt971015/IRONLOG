@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 49;
-  const APP_VERSION_NAME = '1.1.47';
+  const APP_VERSION_CODE = 50;
+  const APP_VERSION_NAME = '1.1.48';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -562,29 +562,16 @@
     });
   }
 
-  function openExSortSheet(onDone) {
-    const cur = getEffectiveSortMode();
-    openSheet('정렬 기준', `
-      <div style="display:flex;flex-direction:column;gap:8px;">
-        ${Object.entries(EX_SORT_LABELS).map(([k, lbl]) => `
-          <button class="btn block ${cur === k ? 'primary' : ''}" data-pick-sort="${k}" style="justify-content:space-between;">
-            <span>${lbl}</span>
-            <span>${cur === k ? '선택됨' : ''}</span>
-          </button>
-        `).join('')}
-      </div>
-    `, (sBody) => {
-      sBody.querySelectorAll('[data-pick-sort]').forEach(b => {
-        b.onclick = () => {
-          settings.exSort = b.dataset.pickSort;
-          saveSettings();
-          closeSheet();
-          if (onDone) onDone();
-          updateExerciseResultsOnly();
-          showToast(`${EX_SORT_LABELS[settings.exSort]}으로 정렬했어요`);
-        };
-      });
-    }, { key: 'exsort', reopen: () => openExSortSheet(onDone) });
+  // v50: 정렬 기준 시트 대신 버튼을 누를 때마다 즉시 다음 정렬로 순환
+  // 순서: 즐겨찾기 우선 → 가나다순 → 자주 하는 순 → 최근 한 순 → 기본 순서 → (반복)
+  function cycleExSort(onDone) {
+    const order = Object.keys(EX_SORT_LABELS);
+    const idx = order.indexOf(getEffectiveSortMode());
+    settings.exSort = order[(idx + 1) % order.length];
+    saveSettings();
+    if (onDone) onDone();
+    updateExerciseResultsOnly();
+    showToast(`정렬: ${getExSortDisplayLabel()}`);
   }
 
   function filterExercises(q, part, equip, favOnly) {
@@ -2317,15 +2304,7 @@
       body.querySelector('#pick-equip').onchange = (e) => { equip = e.target.value; renderBody(body); };
       const pickSortBtn = body.querySelector('#pick-sort-btn');
       if (pickSortBtn) {
-        pickSortBtn.onclick = () => {
-          const order = Object.keys(EX_SORT_LABELS);
-          const idx = order.indexOf(getEffectiveSortMode());
-          settings.exSort = order[(idx + 1) % order.length];
-          saveSettings();
-          renderBody(body);
-          updateExerciseResultsOnly();
-          showToast(`정렬: ${getExSortDisplayLabel()}`);
-        };
+        pickSortBtn.onclick = () => cycleExSort(() => renderBody(body));
       }
       body.querySelector('#pick-parts').querySelectorAll('.chip').forEach(c => {
         c.onclick = () => {
@@ -4061,7 +4040,7 @@
       b.onclick = () => openExerciseDetail(b.dataset.exDetail);
     });
     const exSortBtn = wrap.querySelector('#ex-sort-btn');
-    if (exSortBtn) exSortBtn.onclick = () => openExSortSheet();
+    if (exSortBtn) exSortBtn.onclick = () => cycleExSort();
     const clr = document.getElementById('ex-search-clear');
     if (clr) clr.classList.toggle('hidden', !exQuery);
   }
@@ -8783,7 +8762,7 @@
       document.getElementById('ex-equip-select').onchange = (e) => { exEquip = e.target.value; renderApp(); };
       document.getElementById('ex-fav-toggle').onclick = () => { exFavOnly = !exFavOnly; renderApp(); };
       const exSortBtnInit = document.getElementById('ex-sort-btn');
-      if (exSortBtnInit) exSortBtnInit.onclick = () => openExSortSheet();
+      if (exSortBtnInit) exSortBtnInit.onclick = () => cycleExSort();
       app.querySelectorAll('[data-part]').forEach(b => {
         b.onclick = () => { exFavOnly = false; exPart = b.dataset.part; renderApp(); };
       });
