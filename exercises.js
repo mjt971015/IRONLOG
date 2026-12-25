@@ -74,6 +74,9 @@ window.BUILTIN_EXERCISES = [
   ['ch_38', '풀오버 머신', 'Pullover Machine (Nautilus)', 'chest', 'machine_plate', '대흉근/광배근', '노틸러스풀오버 머신풀오버', 'wr'],
   ['ch_39', '슬링샷/밴드 벤치 프레스', 'Band-Assisted/Resisted Bench Press', 'chest', 'other', '대흉근 전체', '밴드벤치', 'wr'],
   ['ch_40', '헥스 프레스 (덤벨 붙이기)', 'Hex Press (Dumbbell)', 'chest', 'dumbbell', '대흉근 내측', '클로즈덤벨프레스', 'wr'],
+  ['ch_41', '플레이트 플라이 머신 (아이소래터럴)', 'Plate-Loaded Fly Machine', 'chest', 'machine_plate', '대흉근 내측/전체', '플레이트플라이 아이소래터럴플라이 머신플라이', 'wr'],
+  ['ch_42', '스탠딩 체스트 프레스 머신', 'Standing Chest Press Machine', 'chest', 'machine_plate', '대흉근 전체', '스탠딩체스트프레스 스탠딩프레스', 'wr'],
+  ['ch_43', '슈퍼 인클라인 플라이 머신', 'Super Incline Fly Machine', 'chest', 'machine_plate', '대흉근 상부', '슈퍼인클플라이 인클라인플라이머신 윗가슴플라이', 'wr'],
 
   // ================= 등 (BACK) =================
   ['bk_01', '풀업 (턱걸이)', 'Pull-Up', 'back', 'bodyweight', '광배근 상부', '턱걸이 오버그립', 'bw'],
@@ -122,6 +125,11 @@ window.BUILTIN_EXERCISES = [
   ['bk_44', '켈소 슈러그 (인클라인)', 'Kelso Shrug', 'back', 'dumbbell', '중부 승모근', '켈소', 'wr'],
   ['bk_45', '랫풀다운 (와이드 스트랩/링)', 'Lat Pulldown (Dual Handles)', 'back', 'cable', '광배근', '듀얼핸들랫풀', 'wr'],
   ['bk_46', '플레이트 프론트 풀다운', 'Front Pulldown (Plate-Loaded)', 'back', 'machine_plate', '광배근', '프론트풀다운 해머프론트', 'wr'],
+  ['bk_47', '버티컬 트랙션 (수직 풀다운 머신)', 'Vertical Traction Machine', 'back', 'machine_plate', '광배근', '버티컬트랙션 파나타풀다운 수직풀다운', 'wr'],
+  ['bk_48', '언더그립 플레이트 랫풀다운', 'Reverse-Grip Plate Lat Pulldown', 'back', 'machine_plate', '광배근 하부/이두', '언더그립풀다운 리버스랫풀다운머신', 'wr'],
+  ['bk_49', '스탠딩 T바 로우 머신', 'Standing T-Bar Row Machine', 'back', 'machine_plate', '등 전체/광배근', '스탠딩티바로우 티바로우머신', 'wr'],
+  ['bk_50', '플레이트 틸트/인클라인 로우 머신', 'Plate-Loaded Incline Row Machine', 'back', 'machine_plate', '등 상부/중부', '틸트로우 인클라인로우머신 시코로로우 짐80로우', 'wr'],
+  ['bk_51', '리버스 하이퍼 익스텐션', 'Reverse Hyperextension', 'back', 'machine_plate', '척추기립근/둔근', '리버스하이퍼 기립근', 'wr'],
 
   // ================= 어깨 (SHOULDERS) =================
   ['sh_01', '바벨 오버헤드 프레스 (OHP)', 'Overhead Press (Barbell)', 'shoulders', 'barbell', '전면/측면 삼각근', '밀리터리프레스 OHP 오에이치피 숄더프레스', 'wr'],
@@ -158,6 +166,10 @@ window.BUILTIN_EXERCISES = [
   ['sh_32', '플레이트 사이드 래터럴 머신', 'Plate-Loaded Lateral Raise Machine', 'shoulders', 'machine_plate', '측면 삼각근', '해머사레레', 'wr'],
   ['sh_33', '케이블 외회전 (로테이터 커프)', 'Cable External Rotation', 'shoulders', 'cable', '회전근개', '어깨재활 외회전', 'wr'],
   ['sh_34', '푸시 프레스', 'Push Press', 'shoulders', 'barbell', '전면 삼각근/전신', '푸쉬프레스', 'wr'],
+  ['sh_35', '스탠딩 리어 델트 머신', 'Standing Rear Delt Machine', 'shoulders', 'machine_pin', '후면 삼각근', '스탠딩리어델트 스탠딩후면어깨 후면삼각근머신', 'wr'],
+  ['sh_36', '스탠딩 사이드 래터럴 머신 (패드형)', 'Standing Lateral Raise Machine', 'shoulders', 'machine_pin', '측면 삼각근', '스탠딩사레레머신 패드사레레', 'wr'],
+  ['sh_37', '플레이트 업라이트 로우 머신', 'Plate-Loaded Upright Row Machine', 'shoulders', 'machine_plate', '측면 삼각근/승모근', '업라이트로우머신 머신업라이트', 'wr'],
+  ['sh_38', '4방향 넥 머신', '4-Way Neck Machine', 'shoulders', 'machine_pin', '목/상부 승모근', '넥머신 목운동 4웨이넥', 'wr'],
 
   // ================= 하체 (LEGS) =================
   ['lg_01', '바벨 백 스쿼트 (하이바)', 'Barbell Squat (High Bar)', 'legs', 'barbell', '대퇴사두/둔근', '스쿼트 하이바스쿼트 풀스쿼트', 'wr'],
@@ -214,6 +226,12 @@ window.BUILTIN_EXERCISES = [
   ['lg_52', '제퍼슨 스쿼트 / 커시 런지', 'Curtsy Lunge', 'legs', 'dumbbell', '중둔근', '커시런지', 'wr'],
   ['lg_53', '힙 힌지 / 케이블 풀쓰루', 'Cable Pull-Through', 'legs', 'cable', '둔근/햄스트링', '풀쓰루', 'wr'],
   ['lg_54', '스쿼트 프레스 머신', 'Squat Press Machine', 'legs', 'machine_plate', '대퇴사두/둔근', '스쿼트프레스', 'wr'],
+  ['lg_55', '레버/파워 스쿼트 머신', 'Lever / Power Squat Machine', 'legs', 'machine_plate', '대퇴사두/둔근', '파워스쿼트 레버스쿼트 아스날스쿼트', 'wr'],
+  ['lg_56', '스탠딩 힙 어브덕션 머신', 'Standing Hip Abduction Machine', 'legs', 'machine_pin', '중둔근', '스탠딩아웃타이 스탠딩어브덕션', 'wr'],
+  ['lg_57', '멀티 힙 머신 (4방향 고관절)', 'Multi-Hip Machine', 'legs', 'machine_pin', '둔근/중둔근/내전근', '멀티힙 고관절머신 힙익스텐션머신', 'wr'],
+  ['lg_58', '니링 원레그 컬 머신', 'Kneeling Single-Leg Curl Machine', 'legs', 'machine_pin', '햄스트링', '니링레그컬 무릎레그컬 원레그컬', 'wr'],
+  ['lg_59', '플레이트 스탠딩 카프 레이즈 머신', 'Plate-Loaded Standing Calf Raise', 'legs', 'machine_plate', '종아리(비복근)', '플레이트카프레이즈 스탠딩플레이트카프', 'wr'],
+  ['lg_60', '글루트 브릿지 전용 머신', 'Glute Bridge Machine', 'legs', 'machine_plate', '대둔근', '글루트브릿지머신 브릿지머신', 'wr'],
 
   // ================= 이두 (BICEPS) =================
   ['bi_01', '바벨 컬 (스트레이트바)', 'Barbell Curl', 'biceps', 'barbell', '상완이두근', '바벨컬 암컬', 'wr'],
@@ -236,6 +254,8 @@ window.BUILTIN_EXERCISES = [
   ['bi_18', '리버스 바벨/이지바 컬', 'Reverse Curl (EZ-Bar)', 'biceps', 'barbell', '상완요골근/전완', '리버스컬', 'wr'],
   ['bi_19', '원암 케이블 컬', 'Single-Arm Cable Curl', 'biceps', 'cable', '상완이두근', '싱글암케이블컬', 'wr'],
   ['bi_20', '크로스 바디 해머 컬', 'Cross-Body Hammer Curl', 'biceps', 'dumbbell', '상완근', '크로스해머컬', 'wr'],
+  ['bi_21', '아이소래터럴 바이셉 컬 머신', 'Iso-Lateral Bicep Curl Machine', 'biceps', 'machine_plate', '상완이두근', '아이소래터럴컬 해머이두 독립암컬', 'wr'],
+  ['bi_22', '뉴트럴 그립 해머 컬 머신', 'Neutral-Grip Hammer Curl Machine', 'biceps', 'machine_pin', '상완근/상완이두근', '해머컬머신 뉴트럴컬머신', 'wr'],
 
   // ================= 삼두 (TRICEPS) =================
   ['tr_01', '케이블 트라이셉 푸시다운 (로프)', 'Triceps Pushdown (Rope)', 'triceps', 'cable', '삼두 외측두', '로프푸쉬다운 로프다운 삼두로프', 'wr'],
@@ -258,6 +278,8 @@ window.BUILTIN_EXERCISES = [
   ['tr_18', 'JM 프레스', 'JM Press', 'triceps', 'barbell', '삼두 전체', '제이엠프레스', 'wr'],
   ['tr_19', '다이아몬드 푸시업', 'Diamond Push-Up', 'triceps', 'bodyweight', '삼두', '삼두푸시업', 'bw'],
   ['tr_20', '벤치 딥스', 'Bench Dips', 'triceps', 'bodyweight', '삼두', '벤치딥스', 'bw'],
+  ['tr_21', '플레이트 트라이셉 익스텐션 머신', 'Plate-Loaded Triceps Extension', 'triceps', 'machine_plate', '삼두 전체', '해머삼두 플레이트삼두머신', 'wr'],
+  ['tr_22', '오버헤드 트라이셉 익스텐션 머신', 'Overhead Triceps Extension Machine', 'triceps', 'machine_pin', '삼두 장두', '오버헤드삼두머신 시티드오버헤드머신', 'wr'],
 
   // ================= 코어 (CORE) =================
   ['co_01', '앱 크런치 머신 (핀)', 'Ab Crunch Machine (Pin)', 'core', 'machine_pin', '복직근', '복근머신 크런치머신 앱도미널', 'wr'],
@@ -279,6 +301,8 @@ window.BUILTIN_EXERCISES = [
   ['co_17', '덤벨 사이드 벤드', 'Dumbbell Side Bend', 'core', 'dumbbell', '복사근', '사이드벤드', 'wr'],
   ['co_18', '토 투 바 (Toes to Bar)', 'Toes to Bar', 'core', 'bodyweight', '복직근/코어', '토투바', 'bw'],
   ['co_19', 'L-싯 홀드', 'L-Sit Hold', 'core', 'bodyweight', '하복근/코어', '엘싯', 'time'],
+  ['co_20', '닐링 앱 크런치 머신', 'Kneeling Ab Crunch Machine', 'core', 'machine_pin', '복직근', '닐링크런치머신 무릎복근머신', 'wr'],
+  ['co_21', '하복근 리버스 크런치 머신', 'Reverse Crunch Machine', 'core', 'machine_pin', '복직근 하부', '리버스크런치머신 하복근머신', 'wr'],
 
   // ================= 전완 (FOREARMS) =================
   ['fa_01', '바벨 리스트 컬', 'Barbell Wrist Curl', 'forearms', 'barbell', '전완 굴근', '손목컬 리스트컬', 'wr'],
@@ -290,6 +314,7 @@ window.BUILTIN_EXERCISES = [
   ['fa_07', '플레이트 핀치 홀드', 'Plate Pinch Hold', 'forearms', 'other', '악력', '원판들기 핀치', 'time'],
   ['fa_08', '리스트 롤러', 'Wrist Roller', 'forearms', 'other', '전완 전체', '롤러 감기', 'wr'],
   ['fa_09', '악력기 (그리퍼)', 'Hand Gripper', 'forearms', 'other', '악력', 'COC 그리퍼', 'wr'],
+  ['fa_10', '리스트 컬 머신 (전완 머신)', 'Wrist Curl / Forearm Machine', 'forearms', 'machine_pin', '전완 굴근/신근', '전완머신 리스트컬머신', 'wr'],
 
   // ================= 유산소 (CARDIO) =================
   ['ca_01', '트레드밀 러닝 (런닝머신)', 'Treadmill Running', 'cardio', 'cardio', '심폐지구력', '러닝머신 런닝머신 달리기 조깅', 'cardio'],

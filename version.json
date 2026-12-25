@@ -1,6 +1,6 @@
 {
-  "versionCode": 47,
-  "versionName": "1.1.45",
+  "versionCode": 48,
+  "versionName": "1.1.46",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "다음 세트 횟수 자동 복사, 중량·횟수 탭 시 숫자 전체 선택, 운동 선택 효과음(묵직한 2음)"
+  "notes": "웨이트 기구 25종 추가 (머신 289종) · 25종 해부학 일러스트 추가"
 }

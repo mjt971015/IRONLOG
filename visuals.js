@@ -61,7 +61,12 @@
  'lg_49', 'lg_51', 'lg_52', 'lg_54', 'bi_19',
  'bi_20', 'tr_15', 'tr_18', 'co_17', 'co_18',
  'co_19', 'fa_09', 'ca_05', 'ca_06',
- 'ch_inner_chest'
+ 'ch_inner_chest',
+ 'ch_41', 'ch_42', 'ch_43', 'bk_47', 'bk_48',
+ 'bk_49', 'bk_50', 'bk_51', 'sh_35', 'sh_36',
+ 'sh_37', 'sh_38', 'lg_55', 'lg_56', 'lg_57',
+ 'lg_58', 'lg_59', 'lg_60', 'bi_21', 'bi_22',
+ 'tr_21', 'tr_22', 'fa_10', 'co_20', 'co_21'
   ]);
 
   // Resolve an illustration source: Pickle mini-app bundles images in aa_imgdata_1.js + aa_imgdata_2.js (window.EX_IMG_DATA); PWA uses img/<id>.jpg

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ironlog-v47';
+const CACHE_NAME = 'ironlog-v48';
 const ASSETS = [
  './',
  './index.html',
@@ -275,7 +275,32 @@ const ASSETS = [
  './img/tr_17.jpg',
  './img/tr_18.jpg',
  './img/tr_19.jpg',
- './img/tr_20.jpg'
+ './img/tr_20.jpg',
+ './img/ch_41.jpg',
+ './img/ch_42.jpg',
+ './img/ch_43.jpg',
+ './img/bk_47.jpg',
+ './img/bk_48.jpg',
+ './img/bk_49.jpg',
+ './img/bk_50.jpg',
+ './img/bk_51.jpg',
+ './img/sh_35.jpg',
+ './img/sh_36.jpg',
+ './img/sh_37.jpg',
+ './img/sh_38.jpg',
+ './img/lg_55.jpg',
+ './img/lg_56.jpg',
+ './img/lg_57.jpg',
+ './img/lg_58.jpg',
+ './img/lg_59.jpg',
+ './img/lg_60.jpg',
+ './img/bi_21.jpg',
+ './img/bi_22.jpg',
+ './img/tr_21.jpg',
+ './img/tr_22.jpg',
+ './img/fa_10.jpg',
+ './img/co_20.jpg',
+ './img/co_21.jpg'
 ];
 
 self.addEventListener('install', event => {
