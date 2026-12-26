@@ -323,31 +323,37 @@
   const WORKOUT_CHIME_GAIN = 0.72; // 합산 원신호 피크 0.826 → 약 0.60 (마스터 게인 앞, 선택음과 비슷한 체감 음량)
   const CHIME_ATTACK = 0.004;      // 4ms 선형 어택
   const CHIME_FADE = 0.010;        // 끝 10ms 페이드아웃(클릭 방지)
+  let chimeBaseTime = 0;           // 한 번의 완료음 안에서 세 음이 공유하는 기준 시각
   function addChime(ctx, out, startOffset, freq, dur, amp, decay, warmth, ping) {
-    const start = ctx.currentTime + 0.01 + startOffset;
     // [배음 배수, 진폭, 감쇠율] — 기본음 · 2배음(warmth) · 3배음(ping)
     const partials = [
       [1.0, amp, decay],
       [2.0, amp * warmth, decay * 2.1],
       [3.0, amp * ping, decay * 3.5],
     ];
-    partials.forEach(([mul, a, d]) => {
-      if (!(a > 0)) return;
+    // 오디오 첫 사용 때 노드 생성이 느릴 수 있어, 노드를 모두 만든 뒤 기준 시각을 처음 한 번만 잡는다.
+    // 세 음이 그 기준 시각을 공유하므로 0.00s → 0.10s → 0.20s 간격이 정확히 유지된다.
+    const voices = partials.filter(([, a]) => a > 0).map(([mul, a, d]) => {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'sine';
+      osc.connect(g);
+      g.connect(out);
+      return { osc, g, mul, a, d };
+    });
+    if (!chimeBaseTime) chimeBaseTime = ctx.currentTime + 0.01;
+    const start = chimeBaseTime + startOffset;
+    const attackEnd = start + CHIME_ATTACK;
+    const decayEnd = Math.max(attackEnd + 0.001, start + dur - CHIME_FADE);
+    voices.forEach(({ osc, g, mul, a, d }) => {
       osc.frequency.setValueAtTime(freq * mul, start);
-      // 어택: 0.0001 → amp (start ~ start+4ms 선형). 감쇠: e^(-d·t)를 exponentialRamp 한 번으로 정확히 재현하고
-      // 마지막 10ms만 0.0001로 페이드아웃한다.
-      const attackEnd = start + CHIME_ATTACK;
-      const decayEnd = Math.max(attackEnd + 0.001, start + dur - CHIME_FADE);
-      const decayLevel = Math.max(0.0001, a * Math.exp(-d * (decayEnd - start - CHIME_ATTACK)));
+      // 어택: 0.0001 → a (start ~ start+4ms 선형). 감쇠: e^(-d·t)를 exponentialRamp 한 번으로 정확히 재현하고
+      // 마지막 10ms만 0.0001로 페이드아웃한다(클릭 방지).
+      const decayLevel = Math.max(1e-12, a * Math.exp(-d * (decayEnd - attackEnd)));
       g.gain.setValueAtTime(0.0001, start);
       g.gain.linearRampToValueAtTime(a, attackEnd);
       g.gain.exponentialRampToValueAtTime(decayLevel, decayEnd);
       g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
-      osc.connect(g);
-      g.connect(out);
       osc.start(start);
       osc.stop(start + dur + 0.02);
     });
@@ -360,6 +366,7 @@
       const out = ctx.createGain();
       out.gain.setValueAtTime(WORKOUT_CHIME_GAIN, ctx.currentTime);
       out.connect(getMasterInput(ctx));
+      chimeBaseTime = 0;
       // 4번 · 반짝 띠링~! — E5(0.00s) → B5(0.10s) → E6(0.20s)
       addChime(ctx, out, 0.00, 659.25, 0.60, 0.50, 5.5, 0.14, 0.10);   // E5
       addChime(ctx, out, 0.10, 987.77, 1.55, 0.58, 2.5, 0.12, 0.10);   // B5
