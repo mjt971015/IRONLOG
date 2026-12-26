@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 52;
-  const APP_VERSION_NAME = '1.1.50';
+  const APP_VERSION_CODE = 53;
+  const APP_VERSION_NAME = '1.1.51';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -314,6 +314,59 @@
       });
     } catch {}
   }
+
+  // ---- v53: 워크아웃 완료 효과음 — '4번 · 반짝 띠링~!' (E5 → B5 → E6, 맑고 긴 여운) ----
+  // 사용자 승인본 4_sparkle_ddiring.mp3과 같은 합성식: 사인 기본음 + 2배음(따뜻함) + 3배음(반짝임).
+  // 어택 4ms 선형 → 지수 감쇠 e^(-decay·t) (2배음은 decay×2.1, 3배음은 decay×3.5로 더 빠르게).
+  // 세 음을 출력 버스(out)로 모아 기존 알림 마스터 게인(alertVolume·DynamicsCompressor)으로 보낸다.
+  // soundOn=false면 재생하지 않는다 (playExerciseSelectSound와 같은 규칙).
+  const WORKOUT_CHIME_GAIN = 0.72; // 합산 원신호 피크 0.826 → 약 0.60 (마스터 게인 앞, 선택음과 비슷한 체감 음량)
+  const CHIME_ATTACK = 0.004;      // 4ms 선형 어택
+  const CHIME_FADE = 0.010;        // 끝 10ms 페이드아웃(클릭 방지)
+  function addChime(ctx, out, startOffset, freq, dur, amp, decay, warmth, ping) {
+    const start = ctx.currentTime + 0.01 + startOffset;
+    // [배음 배수, 진폭, 감쇠율] — 기본음 · 2배음(warmth) · 3배음(ping)
+    const partials = [
+      [1.0, amp, decay],
+      [2.0, amp * warmth, decay * 2.1],
+      [3.0, amp * ping, decay * 3.5],
+    ];
+    partials.forEach(([mul, a, d]) => {
+      if (!(a > 0)) return;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq * mul, start);
+      // 어택: 0.0001 → amp (start ~ start+4ms 선형). 감쇠: e^(-d·t)를 exponentialRamp 한 번으로 정확히 재현하고
+      // 마지막 10ms만 0.0001로 페이드아웃한다.
+      const attackEnd = start + CHIME_ATTACK;
+      const decayEnd = Math.max(attackEnd + 0.001, start + dur - CHIME_FADE);
+      const decayLevel = Math.max(0.0001, a * Math.exp(-d * (decayEnd - start - CHIME_ATTACK)));
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.linearRampToValueAtTime(a, attackEnd);
+      g.gain.exponentialRampToValueAtTime(decayLevel, decayEnd);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    });
+  }
+  function playWorkoutCompleteSound() {
+    if (!settings.soundOn) return;
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    try {
+      const out = ctx.createGain();
+      out.gain.setValueAtTime(WORKOUT_CHIME_GAIN, ctx.currentTime);
+      out.connect(getMasterInput(ctx));
+      // 4번 · 반짝 띠링~! — E5(0.00s) → B5(0.10s) → E6(0.20s)
+      addChime(ctx, out, 0.00, 659.25, 0.60, 0.50, 5.5, 0.14, 0.10);   // E5
+      addChime(ctx, out, 0.10, 987.77, 1.55, 0.58, 2.5, 0.12, 0.10);   // B5
+      addChime(ctx, out, 0.20, 1318.51, 1.50, 0.34, 2.7, 0.08, 0.04);  // E6 (반짝임)
+    } catch {}
+  }
+  window.playWorkoutCompleteSound = playWorkoutCompleteSound;
 
   // ---- APK Update Check (version.json) ----
   function isNativeShell() {
@@ -2195,6 +2248,7 @@
           exercises: completed,
         };
         saveLog(log);
+        playWorkoutCompleteSound(); // v53: 워크아웃 완료(기록 저장) 시 1회 — 취소/삭제 경로에서는 재생하지 않는다
 
         const updTpl = body.querySelector('#fin-update-tpl');
         if (updTpl && updTpl.checked && activeWorkout.tplId) {

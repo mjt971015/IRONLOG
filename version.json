@@ -1,6 +1,6 @@
 {
-  "versionCode": 52,
-  "versionName": "1.1.50",
+  "versionCode": 53,
+  "versionName": "1.1.51",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "스탠딩 사이드 래터럴 머신 일러스트 수정(뉴텍 캔틸레버 발판·오른쪽 뒤 3/4 시점)"
+  "notes": "워크아웃 완료 효과음 추가 (반짝 띠링~ E5-B5-E6, 알림 볼륨 연동)"
 }
