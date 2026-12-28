@@ -1,6 +1,6 @@
 {
-  "versionCode": 55,
-  "versionName": "1.1.53",
+  "versionCode": 56,
+  "versionName": "1.1.54",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "운동 시작 화면 리디자인(연속 주간 히어로·오늘 추천 루틴·콤팩트 루틴 목록·추천 프로그램 접기) + AI PT쌤 버튼"
+  "notes": "식단 v2 리디자인(콤팩트 칼로리 카드·탄단지 바·자주 먹는 식단 가로 스크롤·콤팩트 기록) + 화면 테마(시스템/다크/라이트) + 메인 카드 색 프리셋 8종"
 }

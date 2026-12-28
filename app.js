@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 55;
-  const APP_VERSION_NAME = '1.1.53';
+  const APP_VERSION_CODE = 56;
+  const APP_VERSION_NAME = '1.1.54';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -65,6 +65,7 @@
     mealTypes: ['아침', '점심', '저녁', '간식'],
     customMealTypes: [],
     dietCardOrder: {},
+    theme: 'system', startCardColor: 'espresso', dietCardColor: 'forest',
   };
   let customExercises = [];
   let favSet = new Set();
@@ -659,6 +660,7 @@
       mealTypes: DEFAULT_MEAL_TYPES.slice(),
       customMealTypes: [],
       dietCardOrder: {},
+      theme: 'system', startCardColor: 'espresso', dietCardColor: 'forest',
     };
     const sRaw = localStorage.getItem(KEY_SETTINGS);
     if (sRaw) {
@@ -683,6 +685,8 @@
         }
       }
     }
+    normalizeThemeSettings();
+    applyTheme();
 
     customExercises = [];
     favSet = new Set();
@@ -740,6 +744,46 @@
 
   function saveSettings() {
     localStorage.setItem(KEY_SETTINGS, JSON.stringify(settings));
+  }
+
+  // ---- v56: 화면 테마(시스템/다크/라이트) + 메인 카드 색 프리셋 8종 ----
+  const THEME_OPTIONS = [
+    { key: 'system', label: '시스템' },
+    { key: 'dark', label: '다크' },
+    { key: 'light', label: '라이트' },
+  ];
+  const CARD_COLOR_PRESETS = [
+    { key: 'espresso', label: '에스프레소 브라운' },
+    { key: 'forest', label: '포레스트 그린' },
+    { key: 'navy', label: '미드나잇 네이비' },
+    { key: 'charcoal', label: '차콜 블랙' },
+    { key: 'burgundy', label: '딥 버건디' },
+    { key: 'plum', label: '플럼 슬레이트' },
+    { key: 'rose', label: '더스티 로즈' },
+    { key: 'lavender', label: '라벤더 모브' },
+  ];
+  function normalizeThemeSettings() {
+    if (!['system', 'dark', 'light'].includes(settings.theme)) settings.theme = 'system';
+    if (!CARD_COLOR_PRESETS.some(p => p.key === settings.startCardColor)) settings.startCardColor = 'espresso';
+    if (!CARD_COLOR_PRESETS.some(p => p.key === settings.dietCardColor)) settings.dietCardColor = 'forest';
+  }
+  function cardColorKey(key, def) {
+    return CARD_COLOR_PRESETS.some(p => p.key === key) ? key : def;
+  }
+  function cardColorLabel(key, def) {
+    const k = cardColorKey(key, def);
+    const p = CARD_COLOR_PRESETS.find(x => x.key === k);
+    return p ? p.label : k;
+  }
+  function applyTheme() {
+    const root = document.documentElement;
+    const theme = ['dark', 'light'].includes(settings.theme) ? settings.theme : 'system';
+    if (theme === 'system') root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', theme);
+    const isDark = theme === 'dark' || (theme === 'system' && !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
+    const meta = document.getElementById('theme-color-meta');
+    if (meta) meta.setAttribute('content', isDark ? '#101114' : '#F6F7F9');
+    return theme;
   }
   function saveActive() {
     if (activeWorkout) localStorage.setItem(KEY_ACTIVE, JSON.stringify(activeWorkout));
@@ -2987,7 +3031,35 @@
 
   // ---- Settings & Strong CSV Import/Export ----
   function openSettingsSheet() {
+    const curTheme = ['dark', 'light'].includes(settings.theme) ? settings.theme : 'system';
+    const startColorKey = cardColorKey(settings.startCardColor, 'espresso');
+    const dietColorKey = cardColorKey(settings.dietCardColor, 'forest');
     openSheet('설정 & Strong 데이터', `
+      <div class="field setting-theme-block">
+        <label>화면 테마</label>
+        <div class="theme-seg" role="group" aria-label="화면 테마">
+          ${THEME_OPTIONS.map(o => `<button type="button" class="theme-seg-btn ${curTheme === o.key ? 'active' : ''}" data-theme-set="${o.key}" aria-pressed="${curTheme === o.key ? 'true' : 'false'}">${o.label}</button>`).join('')}
+        </div>
+        <div class="card-color-row">
+          <div class="card-color-head">
+            <label>운동 시작 카드 색</label>
+            <span class="card-color-name" id="set-start-color-name">${cardColorLabel(settings.startCardColor, 'espresso')}</span>
+          </div>
+          <div class="card-swatches" role="group" aria-label="운동 시작 카드 색">
+            ${CARD_COLOR_PRESETS.map(p => `<button type="button" class="card-swatch ${startColorKey === p.key ? 'active' : ''}" data-preset="${p.key}" data-start-color="${p.key}" aria-label="${p.label}" title="${p.label}" aria-pressed="${startColorKey === p.key ? 'true' : 'false'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg></button>`).join('')}
+          </div>
+        </div>
+        <div class="card-color-row">
+          <div class="card-color-head">
+            <label>식단 카드 색</label>
+            <span class="card-color-name" id="set-diet-color-name">${cardColorLabel(settings.dietCardColor, 'forest')}</span>
+          </div>
+          <div class="card-swatches" role="group" aria-label="식단 카드 색">
+            ${CARD_COLOR_PRESETS.map(p => `<button type="button" class="card-swatch ${dietColorKey === p.key ? 'active' : ''}" data-preset="${p.key}" data-diet-color="${p.key}" aria-label="${p.label}" title="${p.label}" aria-pressed="${dietColorKey === p.key ? 'true' : 'false'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg></button>`).join('')}
+          </div>
+        </div>
+      </div>
+      <hr class="setting-divider">
       <div class="field" style="margin-bottom:0;">
         <label>무게 단위</label>
         <div style="display:flex;gap:8px;">
@@ -3118,6 +3190,35 @@
         본 앱의 무단 복제·배포·상업적 이용을 금합니다.
       </div>
     `, (body) => {
+      body.querySelectorAll('[data-theme-set]').forEach(b => {
+        b.onclick = () => {
+          const t = b.dataset.themeSet;
+          settings.theme = ['dark', 'light'].includes(t) ? t : 'system';
+          saveSettings();
+          applyTheme();
+          openSettingsSheet();
+          renderApp();
+          showToast(`화면 테마: ${(THEME_OPTIONS.find(o => o.key === settings.theme) || {}).label || '시스템'}`);
+        };
+      });
+      body.querySelectorAll('[data-start-color]').forEach(b => {
+        b.onclick = () => {
+          settings.startCardColor = cardColorKey(b.dataset.startColor, 'espresso');
+          saveSettings();
+          openSettingsSheet();
+          renderApp();
+          showToast(`운동 시작 카드 색: ${cardColorLabel(settings.startCardColor, 'espresso')}`);
+        };
+      });
+      body.querySelectorAll('[data-diet-color]').forEach(b => {
+        b.onclick = () => {
+          settings.dietCardColor = cardColorKey(b.dataset.dietColor, 'forest');
+          saveSettings();
+          openSettingsSheet();
+          renderApp();
+          showToast(`식단 카드 색: ${cardColorLabel(settings.dietCardColor, 'forest')}`);
+        };
+      });
       body.querySelector('#set-kg').onclick = () => { settings.unit = 'kg'; saveSettings(); openSettingsSheet(); renderApp(); };
       body.querySelector('#set-lb').onclick = () => { settings.unit = 'lb'; saveSettings(); openSettingsSheet(); renderApp(); };
       body.querySelectorAll('[data-rest-set]').forEach(b => {
@@ -3997,7 +4098,7 @@
         </div>
       </div>
 
-      <div class="hero-card">
+      <div class="hero-card" data-card-color="${cardColorKey(settings.startCardColor, 'espresso')}">
         <div class="hero-streak">🔥 ${streak}주 연속</div>
         <div class="hero-quote">
           <div class="hero-quote-text">"${esc(quote.text)}"</div>
@@ -8244,24 +8345,34 @@
     const remain = goals.kcal - dayTotals.kcal;
     const hasKey = !!(settings.geminiKey || '').trim();
     const pct = (v, g) => Math.min(100, Math.round((v / Math.max(1, g)) * 100));
+    const dietCardColor = cardColorKey(settings.dietCardColor, 'forest');
+    const bowlSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M6 12a6 6 0 0 0 12 0M12 6v3M16 5l-1 3"/></svg>';
+
+    const macroRow = (name, val, goal, color) => {
+      const p = pct(val, goal);
+      return `
+        <div class="dv2-macro-item">
+          <div class="dv2-macro-top">
+            <span class="dv2-macro-name">${name}</span>
+            <span class="dv2-macro-val">${fmtNum(val)}g <span>/ ${fmtNum(goal)}g (${p}%)</span></span>
+          </div>
+          <div class="dv2-bar-bg"><div class="dv2-bar-fill" style="width:${p}%;background:${color};"></div></div>
+        </div>
+      `;
+    };
 
     const mealsHtml = dayMeals.length ? dayMeals.map(m => {
       const t = calcMealTotals(m.items);
+      const titleParts = [m.mealType || '식사', m.timeStr || '', m.mealName || ''].filter(Boolean);
+      const title = titleParts.join(' · ');
       return `
-        <button class="meal-card" data-diet-id="${m.id}">
-          ${m.photo ? `<img class="meal-thumb" src="${m.photo}" alt="${esc(m.mealName)}">` : `<div class="meal-thumb">🍽️</div>`}
-          <div class="meal-info">
-            <div class="meal-top">
-              <div class="meal-name">${esc(m.mealName)}</div>
-              <div class="meal-kcal">${fmtVol(t.kcal)} kcal</div>
-            </div>
-            <div class="meal-sub">${esc(m.mealType)} · ${esc(m.timeStr || '')} · ${(m.items || []).length}개 항목</div>
-            <div class="meal-macros">
-              <span class="tag blue">탄 ${fmtNum(t.carbs)}g</span>
-              <span class="tag orange">단 ${fmtNum(t.protein)}g</span>
-              <span class="tag amber">지 ${fmtNum(t.fat)}g</span>
-            </div>
-          </div>
+        <button class="meal-card dv2-meal-card" data-diet-id="${m.id}">
+          <span class="dv2-meal-ic${m.photo ? ' has-photo' : ''}">${m.photo ? `<img src="${m.photo}" alt="${esc(m.mealName)}">` : bowlSvg}</span>
+          <span class="dv2-meal-mid">
+            <span class="dv2-meal-title" style="display:block;">${esc(title)}</span>
+            <span class="dv2-meal-meta" style="display:block;">탄 ${fmtNum(t.carbs)}g · 단 ${fmtNum(t.protein)}g · 지 ${fmtNum(t.fat)}g · ${(m.items || []).length}개 항목</span>
+          </span>
+          <span class="dv2-meal-kcal">${fmtVol(t.kcal)} kcal</span>
         </button>
       `;
     }).join('') : `
@@ -8274,6 +8385,24 @@
       </div>
     `;
 
+    const favsHtml = dietFavs.length ? `
+      <div class="fav-strip" id="diet-fav-strip">
+        ${dietFavs.map(f => {
+          const ft = calcMealTotals(f.items);
+          return `
+            <button class="fav-chip" data-dfav-add="${f.id}" aria-label="${esc(f.mealName)} ${fmtVol(ft.kcal)} kcal 바로 추가">
+              <span class="fav-name">${esc(f.mealName)}</span>
+              <span class="fav-kcal">${fmtVol(ft.kcal)} kcal</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    ` : `<div class="fav-empty">식단을 기록·확인할 때 <b>자주 먹는 식단에 저장</b>을 누르면, 여기서 버튼 한 번으로 바로 추가할 수 있어요.</div>`;
+
+    const kcalHtml = kOver
+      ? `<span class="dv2-hero-kcal is-over">${fmtVol(Math.abs(remain))}<span>kcal 초과</span></span>`
+      : `<span class="dv2-hero-kcal">${fmtVol(Math.max(0, remain))}<span>kcal</span></span>`;
+
     return `
       <div class="${pageHeadCls()}">
         <h1 class="page-title">식단</h1>
@@ -8283,82 +8412,48 @@
         </div>
       </div>
 
-      <div class="diet-date-nav">
-        <button class="icon-btn fill" id="diet-prev-day" style="width:36px;height:36px;" aria-label="이전 날짜">‹</button>
-        <div class="diet-date-center">
-          <div class="diet-date-label">${formatDietDateLabel(dietDate)}</div>
-          <button class="icon-btn fill diet-cal-btn" id="diet-cal-btn" aria-label="달력으로 날짜 선택" title="달력으로 날짜 선택">${glyph('calendar', 'glyph-sm')}</button>
-        </div>
-        <button class="icon-btn fill" id="diet-next-day" style="width:36px;height:36px;" aria-label="다음 날짜">›</button>
+      <div class="diet-date-bar">
+        <button class="diet-date-arrow" id="diet-prev-day" aria-label="이전 날짜" title="이전 날짜">‹</button>
+        <button class="diet-date-center" id="diet-cal-btn" aria-label="달력으로 날짜 선택" title="달력으로 날짜 선택">
+          ${glyph('calendar', 'glyph-sm')}<span class="diet-date-label">${formatDietDateLabel(dietDate)}</span>
+        </button>
+        <button class="diet-date-arrow" id="diet-next-day" aria-label="다음 날짜" title="다음 날짜">›</button>
       </div>
 
-      <section class="hero-card diet-hero-card">
-        <div class="diet-hero-top">
-          <div>
-            <div class="hero-kicker">오늘 섭취 칼로리</div>
-            <div class="diet-kcal-big">${fmtVol(dayTotals.kcal)} <span style="font-size:16px;font-weight:600;opacity:.8;">kcal</span></div>
-            <div class="diet-kcal-goal">목표 ${fmtVol(goals.kcal)} kcal · ${kOver ? `${fmtVol(Math.abs(remain))} kcal 초과` : `${fmtVol(remain)} kcal 남음`}</div>
-          </div>
-          <button class="btn diet-hero-goal-btn" id="diet-goal-btn" style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.08);color:#fff;font-size:12.5px;padding:7px 11px;min-height:auto;flex-shrink:0;">목표</button>
-        </div>
-        <div class="diet-kcal-track"><div class="diet-kcal-fill ${kOver ? 'over' : ''}" style="width:${kPct}%"></div></div>
-        <div class="macro-grid">
-          <div class="macro-box">
-            <div class="macro-head"><span>탄수화물</span><span>${pct(dayTotals.carbs, goals.carbs)}%</span></div>
-            <div class="macro-val">${fmtNum(dayTotals.carbs)}<span> / ${goals.carbs}g</span></div>
-            <div class="macro-mini-track"><div class="macro-mini-fill c" style="width:${pct(dayTotals.carbs, goals.carbs)}%"></div></div>
-          </div>
-          <div class="macro-box">
-            <div class="macro-head"><span>단백질</span><span>${pct(dayTotals.protein, goals.protein)}%</span></div>
-            <div class="macro-val">${fmtNum(dayTotals.protein)}<span> / ${goals.protein}g</span></div>
-            <div class="macro-mini-track"><div class="macro-mini-fill p" style="width:${pct(dayTotals.protein, goals.protein)}%"></div></div>
-          </div>
-          <div class="macro-box">
-            <div class="macro-head"><span>지방</span><span>${pct(dayTotals.fat, goals.fat)}%</span></div>
-            <div class="macro-val">${fmtNum(dayTotals.fat)}<span> / ${goals.fat}g</span></div>
-            <div class="macro-mini-track"><div class="macro-mini-fill f" style="width:${pct(dayTotals.fat, goals.fat)}%"></div></div>
-          </div>
+      <section class="hero-card diet-hero-card" data-card-color="${dietCardColor}" data-kcal-pct="${kPct}">
+        <button class="dv2-hero-top" id="diet-goal-btn" type="button" aria-label="목표 칼로리 설정" title="목표 칼로리 설정">
+          <span class="dv2-hero-label">${kOver ? '오늘 초과 칼로리' : '오늘 남은 칼로리'}</span>
+          ${kcalHtml}
+        </button>
+        <div class="dv2-hero-sub">목표 ${fmtVol(goals.kcal)} kcal · 섭취 ${fmtVol(dayTotals.kcal)} kcal</div>
+        <div class="dv2-macro-list">
+          ${macroRow('탄수화물', dayTotals.carbs, goals.carbs, '#60A5FA')}
+          ${macroRow('단백질', dayTotals.protein, goals.protein, '#FB923C')}
+          ${macroRow('지방', dayTotals.fat, goals.fat, '#FBBF24')}
         </div>
       </section>
 
-      <div class="card" style="margin-bottom:14px;">
-        <div class="diet-action-row">
-          <button class="btn primary block" id="diet-cam-btn">사진 촬영</button>
-          <button class="btn accent block" id="diet-gal-btn">사진 등록</button>
-          <button class="btn diet-barcode-btn block" id="diet-barcode-btn" aria-label="바코드로 검색" title="바코드로 검색">${glyph('barcode', 'glyph-sm')}바코드</button>
-        </div>
-        <button class="btn block" id="diet-manual-btn" style="margin-top:8px;">+ 직접 입력하기</button>
-        ${hasKey ? '' : `
-          <button class="diet-key-banner" id="diet-key-banner" style="width:100%;text-align:left;">
-            <span>무료 Gemini API 키 연결하면 AI 자동 분석 켜짐</span>
-            <span>›</span>
-          </button>
-        `}
+      <div class="diet-action-grid">
+        <button class="btn primary dv2-action-btn" id="diet-cam-btn">사진 촬영</button>
+        <button class="btn accent dv2-action-btn" id="diet-gal-btn">사진 등록</button>
+        <button class="btn diet-barcode-btn dv2-action-btn" id="diet-barcode-btn" aria-label="바코드로 검색" title="바코드로 검색">${glyph('barcode', 'glyph-sm')}바코드</button>
       </div>
+      <button class="btn dv2-manual-btn" id="diet-manual-btn">+ 직접 입력하기</button>
+      ${hasKey ? '' : `
+        <button class="diet-key-banner" id="diet-key-banner" style="width:100%;text-align:left;">
+          <span>무료 Gemini API 키 연결하면 AI 자동 분석 켜짐</span>
+          <span>›</span>
+        </button>
+      `}
 
-      <h2 class="sec-title" style="margin:6px 2px 10px;">자주 먹는 식단</h2>
-      <div class="card" style="margin-bottom:14px;">
-        ${dietFavs.length ? `
-          <div class="diet-fav-row">
-            ${dietFavs.map(f => {
-              const ft = calcMealTotals(f.items);
-              return `
-                <div class="diet-fav-item" style="gap:10px;">
-                  <button class="diet-fav-main" data-dfav-add="${f.id}">
-                    <div class="diet-fav-name">${esc(f.mealName)}</div>
-                    <div class="diet-fav-sub">${esc(f.mealType || '간식')} · ${fmtVol(ft.kcal)} kcal · 탄 ${fmtNum(ft.carbs)} / 단 ${fmtNum(ft.protein)} / 지 ${fmtNum(ft.fat)}</div>
-                  </button>
-                  <button class="btn primary" data-dfav-add="${f.id}" style="min-height:34px;padding:0 12px;font-size:12px;flex-shrink:0;">추가</button>
-                  <button class="icon-btn fill" data-dfav-del="${f.id}" style="width:34px;height:34px;margin-left:4px;flex-shrink:0;opacity:.75;" aria-label="즐겨찾기 삭제">×</button>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        ` : `<div style="font-size:12.5px;color:var(--quiet);line-height:1.5;">식단을 기록·확인할 때 <b>자주 먹는 식단에 저장</b>을 누르면, 여기서 버튼 한 번으로 바로 추가할 수 있어요.</div>`}
+      <div class="sec-head dv2-sec-head">
+        <h2 class="sec-title dv2-sec-title">자주 먹는 식단</h2>
+        <button class="dv2-sec-plus" id="diet-fav-manage-btn" type="button" aria-label="자주 먹는 식단 관리" title="자주 먹는 식단 관리">+</button>
       </div>
+      ${favsHtml}
 
-      <div class="sec-head" style="margin:6px 2px 10px;">
-        <h2 class="sec-title">오늘 기록 (${dayMeals.length}끼)</h2>
+      <div class="sec-head dv2-sec-head">
+        <h2 class="sec-title dv2-sec-title">오늘 기록 (${dayMeals.length}끼)</h2>
         ${dayMeals.length > 1 ? `<span class="diet-order-hint">길게 눌러 순서 변경</span>` : ''}
       </div>
       <div id="diet-meal-list" class="diet-meal-list">${mealsHtml}</div>
@@ -8372,6 +8467,52 @@
         <span class="diet-goal-calc-chev">›</span>
       </button>
     `;
+  }
+
+  // ---- v56: 자주 먹는 식단 관리 시트 (추가 저장은 식단 기록/확인 시트에서, 여기서는 삭제) ----
+  function openDietFavManageSheet() {
+    const listHtml = dietFavs.length ? dietFavs.map(f => {
+      const ft = calcMealTotals(f.items);
+      return `
+        <div class="dfav-manage-row">
+          <div class="dfav-manage-main">
+            <div class="dfav-manage-name">${esc(f.mealName)}</div>
+            <div class="dfav-manage-sub">${esc(f.mealType || '간식')} · ${fmtVol(ft.kcal)} kcal · 탄 ${fmtNum(ft.carbs)} / 단 ${fmtNum(ft.protein)} / 지 ${fmtNum(ft.fat)}</div>
+          </div>
+          <button class="btn danger sm" data-dfav-manage-del="${f.id}" type="button">삭제</button>
+        </div>
+      `;
+    }).join('') : `<div class="card empty-state" style="padding:18px;margin-bottom:0;">아직 저장한 자주 먹는 식단이 없어요.</div>`;
+
+    openSheet('자주 먹는 식단 관리', `
+      <div style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin:0 0 12px;">
+        식단을 기록·확인할 때 <b style="color:var(--text);">자주 먹는 식단에 저장</b>을 누르면 여기에 추가돼요.<br>식단 탭의 가로 목록에서 칩을 누르면 오늘 식단에 바로 추가됩니다.
+      </div>
+      <div id="dfav-manage-list">${listHtml}</div>
+    `, (sBody) => {
+      sBody.querySelectorAll('[data-dfav-manage-del]').forEach(b => {
+        b.onclick = () => {
+          const f = dietFavs.find(x => x.id === b.dataset.dfavManageDel);
+          if (!f) return;
+          openSheet('자주 먹는 식단 삭제', `
+            <p style="font-size:14px;line-height:1.55;margin:0 0 16px;"><b>${esc(f.mealName)}</b>을 자주 먹는 식단에서 삭제할까요?<br><span style="font-size:12.5px;color:var(--quiet);">이미 기록된 오늘 식단은 유지됩니다.</span></p>
+            <div style="display:flex;gap:8px;">
+              <button class="btn block" id="dfav-del-cancel">취소</button>
+              <button class="btn danger block" id="dfav-del-ok">삭제</button>
+            </div>
+          `, (cBody) => {
+            cBody.querySelector('#dfav-del-cancel').onclick = () => { closeSheet(); openDietFavManageSheet(); };
+            cBody.querySelector('#dfav-del-ok').onclick = () => {
+              deleteDietFav(f.id);
+              closeSheet();
+              renderApp();
+              openDietFavManageSheet();
+              showToast(`"${f.mealName}"을 삭제했어요`);
+            };
+          }, { key: 'dietfavdel', reopen: () => openDietFavManageSheet() });
+        };
+      });
+    }, { key: 'dietfavmanage', reopen: () => openDietFavManageSheet() });
   }
 
   // ---- Diet Calendar Sheet (v23) ----
@@ -8924,6 +9065,8 @@
       const dietBarcodeBtn = document.getElementById('diet-barcode-btn');
       if (dietBarcodeBtn) dietBarcodeBtn.onclick = () => openBarcodeScanSheet(null, null, { standalone: true });
       document.getElementById('diet-manual-btn').onclick = () => openDietManualDraft('');
+      const dietFavManageBtn = document.getElementById('diet-fav-manage-btn');
+      if (dietFavManageBtn) dietFavManageBtn.onclick = openDietFavManageSheet;
       const kb = document.getElementById('diet-key-banner');
       if (kb) kb.onclick = () => openDietKeyHelpSheet('');
       app.querySelectorAll('[data-dfav-add]').forEach(b => {
@@ -9113,6 +9256,14 @@
 
   loadCoachChat();
   loadAll();
+  if (window.matchMedia) {
+    try {
+      const schemeMq = window.matchMedia('(prefers-color-scheme: dark)');
+      const onSchemeChange = () => { if ((settings.theme || 'system') === 'system') applyTheme(); };
+      if (schemeMq.addEventListener) schemeMq.addEventListener('change', onSchemeChange);
+      else if (schemeMq.addListener) schemeMq.addListener(onSchemeChange);
+    } catch (e) {}
+  }
   const autoMerge = mergeDuplicateExercises(true);
   if (activeWorkout) startElapsedLoop();
   renderApp();
