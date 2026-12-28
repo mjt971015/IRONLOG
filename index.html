@@ -23,6 +23,7 @@
   --quiet: #666C75;
   --faint: #9AA0A8;
   --line: rgb(0 0 0 / .09);
+  --rec-toggle-border: rgb(0 0 0 / .09);
   --key: #111214;
   --on-key: #FFFFFF;
   --accent: #0A84FF;
@@ -53,6 +54,7 @@
   --quiet: #666C75;
   --faint: #9AA0A8;
   --line: rgb(0 0 0 / .09);
+  --rec-toggle-border: rgb(0 0 0 / .09);
   --key: #111214;
   --on-key: #FFFFFF;
   --accent: #0A84FF;
@@ -85,6 +87,7 @@
     --quiet: #A9B0BC;
     --faint: #757C88;
     --line: rgb(255 255 255 / .12);
+    --rec-toggle-border: rgb(255 255 255 / .14);
     --key: #F4F5F7;
     --on-key: #111214;
     --accent: #4DA3FF;
@@ -114,6 +117,7 @@
     --quiet: #A9B0BC;
     --faint: #757C88;
     --line: rgb(255 255 255 / .12);
+    --rec-toggle-border: rgb(255 255 255 / .14);
     --key: #F4F5F7;
     --on-key: #111214;
     --accent: #4DA3FF;
@@ -462,19 +466,52 @@ input:focus, select:focus, textarea:focus {
 .rec-collapse { margin-top: 16px; }
 .more-link {
   width: 100%;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: 12px;
-  background: transparent;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--faint);
-  text-align: center;
+  padding: 13px 15px;
+  border-radius: 16px;
+  background: var(--card);
+  border: 1px solid var(--rec-toggle-border);
+  box-shadow: var(--card-shadow);
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
 }
-.rec-collapse-body { margin-top: 4px; }
+.more-link:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.rec-toggle-left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+}
+.rec-toggle-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  color: var(--text);
+}
+.rec-toggle-sub {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--quiet);
+}
+.rec-toggle-arrow {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.rec-collapse-body { margin-top: 10px; }
 .rec-collapse-body[hidden] { display: none; }
 .rec-collapse-body:not([hidden]) { animation: recReveal .2s ease-out; }
 @keyframes recReveal {

@@ -1,6 +1,6 @@
 {
-  "versionCode": 57,
-  "versionName": "1.1.55",
+  "versionCode": 58,
+  "versionName": "1.1.56",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "기본 카드 색 차콜 블랙 변경 · 운동 시작 탭 '오늘 추천' 배너 제거"
+  "notes": "운동 시작 '추천 루틴 프로그램 보기' 버튼을 안내형 카드 행(스타일 C)으로 변경"
 }

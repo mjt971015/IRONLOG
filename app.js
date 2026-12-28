@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 57;
-  const APP_VERSION_NAME = '1.1.55';
+  const APP_VERSION_CODE = 58;
+  const APP_VERSION_NAME = '1.1.56';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -4045,7 +4045,8 @@
       </div>
     `).join('');
     const recCards = renderRecCardsHtml();
-    const recToggleLabel = recExpanded ? '추천 루틴 프로그램 닫기 ▴' : '추천 루틴 프로그램 보기 ▾';
+    const recToggleTitle = recExpanded ? '추천 루틴 프로그램 닫기' : '추천 루틴 프로그램 보기';
+    const recToggleSub = `PPL · 상하체 · 전신 등 ${RECOMMENDED_ROUTINES.length}개 프로그램`;
 
     return `
       <div class="${pageHeadCls()}">
@@ -4082,7 +4083,13 @@
       <div class="routine-list">${tplRows}</div>
 
       <div class="rec-collapse">
-        <button class="more-link" id="toggle-rec-btn" type="button" aria-expanded="${recExpanded ? 'true' : 'false'}" aria-controls="rec-collapse-body">${recToggleLabel}</button>
+        <button class="more-link" id="toggle-rec-btn" type="button" aria-expanded="${recExpanded ? 'true' : 'false'}" aria-controls="rec-collapse-body">
+          <span class="rec-toggle-left">
+            <span class="rec-toggle-title">${recToggleTitle}</span>
+            <span class="rec-toggle-sub">${recToggleSub}</span>
+          </span>
+          <span class="rec-toggle-arrow" aria-hidden="true">${recExpanded ? '▴' : '▾'}</span>
+        </button>
         <div class="rec-collapse-body" id="rec-collapse-body"${recExpanded ? '' : ' hidden'}>
           <div class="rec-grid">${recCards}</div>
         </div>
@@ -8934,7 +8941,10 @@
         recToggleBtn.onclick = () => {
           recExpanded = !recExpanded;
           recBody.hidden = !recExpanded;
-          recToggleBtn.textContent = recExpanded ? '추천 루틴 프로그램 닫기 ▴' : '추천 루틴 프로그램 보기 ▾';
+          const titleEl = recToggleBtn.querySelector('.rec-toggle-title');
+          const arrowEl = recToggleBtn.querySelector('.rec-toggle-arrow');
+          if (titleEl) titleEl.textContent = recExpanded ? '추천 루틴 프로그램 닫기' : '추천 루틴 프로그램 보기';
+          if (arrowEl) arrowEl.textContent = recExpanded ? '▴' : '▾';
           recToggleBtn.setAttribute('aria-expanded', recExpanded ? 'true' : 'false');
         };
       }
