@@ -1,6 +1,6 @@
 {
-  "versionCode": 59,
-  "versionName": "1.1.57",
+  "versionCode": 60,
+  "versionName": "1.1.58",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "운동 시작 '추천 루틴 프로그램 보기' 버튼을 파란색 제목 + 38px 파란 원형 세모(예시 1)로 변경"
+  "notes": "바코드 조회 개선(GS25·CU·세븐일레븐 제품명·영양성분 폴백 + 최근 바코드 즉시 조회), 식단 탭 '오늘 기록'을 '자주 먹는 식단' 위로 이동, 자주 먹는 식단 추가 시 식사 구분(아침·점심·저녁·간식) 선택"
 }

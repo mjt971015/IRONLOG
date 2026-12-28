@@ -12,12 +12,13 @@
   const PFX_DIET = 'wt_diet_';
   const PFX_DIET_FAV = 'wt_dietfav_';
   const PFX_BODY = 'wt_body_';
+  const KEY_BARCODE_MAP = 'wt_barcode_map_v1';
   const KEY_ACTIVE = 'wt_active';
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 59;
-  const APP_VERSION_NAME = '1.1.57';
+  const APP_VERSION_CODE = 60;
+  const APP_VERSION_NAME = '1.1.58';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -4783,6 +4784,12 @@
 
   // ---- Diet Tab & Gemini Vision Analyzer ----
   function saveDietFav(fav) {
+    // v60: 자주 먹는 식단은 식사 구분을 고정하지 않는다 — 저장할 때 mealType 을 넣지 않는다(예전 값도 제거)
+    if (fav && typeof fav === 'object') {
+      const cleanFav = Object.assign({}, fav);
+      delete cleanFav.mealType;
+      fav = cleanFav;
+    }
     localStorage.setItem(PFX_DIET_FAV + fav.id, JSON.stringify(fav));
     const idx = dietFavs.findIndex(x => x.id === fav.id);
     if (idx >= 0) dietFavs[idx] = fav;
@@ -5572,6 +5579,48 @@
     };
   }
 
+  // ---- v60: 사용자 바코드→식품 로컬 캐시 (wt_barcode_map_v1) ----
+  // 바코드 조회로 선택·기록한 제품을 로컬에 기억해 두어 다음 스캔부터는 오프라인/온라인 모두 즉시 응답한다.
+  function loadBarcodeMap() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(KEY_BARCODE_MAP) || '{}');
+      return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    } catch (e) { return {}; }
+  }
+  function saveBarcodeMap(map) {
+    try { localStorage.setItem(KEY_BARCODE_MAP, JSON.stringify(map)); } catch (e) {}
+  }
+  function getCachedBarcodeProduct(code) {
+    const clean = String(code || '').replace(/\D/g, '');
+    if (!clean) return null;
+    const p = loadBarcodeMap()[clean];
+    if (!p || typeof p !== 'object') return null;
+    return normalizeKoreanBarcodeProduct(p);
+  }
+  function rememberBarcodeProduct(code, product) {
+    const clean = String(code || '').replace(/\D/g, '');
+    if (clean.length < 6 || clean.length > 14 || !product) return;
+    const norm = normalizeKoreanBarcodeProduct(Object.assign({}, product));
+    if (!norm) return;
+    const map = loadBarcodeMap();
+    map[clean] = {
+      name: norm.name,
+      serving: norm.serving,
+      kcal: norm.kcal,
+      carbs: norm.carbs,
+      protein: norm.protein,
+      fat: norm.fat,
+      source: norm.source,
+      savedAt: Date.now(),
+    };
+    const keys = Object.keys(map);
+    if (keys.length > 200) {
+      keys.sort((a, b) => (Number(map[a] && map[a].savedAt) || 0) - (Number(map[b] && map[b].savedAt) || 0));
+      keys.slice(0, keys.length - 200).forEach(k => { delete map[k]; });
+    }
+    saveBarcodeMap(map);
+  }
+
   const koreanBarcodePending = {};
   function installKoreanBarcodeBridge() {
     if (typeof window.__onKoreanBarcodeResult === 'function') return;
@@ -5580,14 +5629,23 @@
       const done = koreanBarcodePending[key];
       if (!done) return;
       delete koreanBarcodePending[key];
-      let product = null;
+      const out = { product: null, fallbackName: '', candidates: [], source: '' };
       if (payload) {
         try {
           const obj = typeof payload === 'string' ? JSON.parse(payload) : payload;
-          product = normalizeKoreanBarcodeProduct(obj);
-        } catch (err) { product = null; }
+          if (obj && typeof obj === 'object') {
+            out.product = normalizeKoreanBarcodeProduct(obj);
+            if (!out.product) {
+              // v60: 정확한 영양성분이 없을 때의 구조화 응답 { fallbackName, candidates, source }
+              out.fallbackName = String(obj.fallbackName || obj.name || '').trim();
+              out.source = String(obj.source || '').trim();
+              const cands = Array.isArray(obj.candidates) ? obj.candidates : [];
+              out.candidates = cands.map(normalizeKoreanFoodCandidate).filter(Boolean);
+            }
+          }
+        } catch (err) { out.product = null; out.fallbackName = ''; out.candidates = []; }
       }
-      done(product);
+      done(out);
     };
   }
 
@@ -5811,12 +5869,34 @@
     if (clean.length < 6 || clean.length > 14) {
       return { results: [], note: '바코드 번호를 정확히 입력해 주세요 (숫자 8~14자리)' };
     }
+    // 0) v60: 이 기기에서 저장·선택한 바코드 매핑(wt_barcode_map_v1)이 있으면 즉시 반환
+    const cached = getCachedBarcodeProduct(clean);
+    if (cached) return { results: [cached], source: 'cache' };
     // 1) 한국 880 바코드: Android APK 네이티브 조회 (gapjigi.com · 식약처/HACCP DB, API 키·CORS 불필요)
     //    대한민국 GS1 접두사 880 제품만 먼저 조회하고, 못 찾으면 아래 글로벌 소스로 폴백한다.
     if (clean.startsWith('880') && hasNativeKoreanBarcodeLookup()) {
       try {
-        const kr = await fetchKoreanBarcodeNative(clean);
-        if (kr) return { results: [kr], source: 'gapjigi' };
+        const krRaw = await fetchKoreanBarcodeNative(clean);
+        const kr = (krRaw && typeof krRaw === 'object' && 'product' in krRaw)
+          ? krRaw
+          : { product: krRaw || null, fallbackName: '', candidates: [], source: '' };
+        if (kr.product) return { results: [kr.product], source: 'gapjigi' };
+        // v60: 바코드로 정확한 영양성분을 못 찾았어도 GS25·GS1(CU·세븐일레븐)·식약처 이름 검색 결과가 오면
+        //      Open Food Facts·Gemini 로 넘기지 않고 후보 선택·제품명 바로 검색으로 이어 준다.
+        const fbName = String(kr.fallbackName || '').trim();
+        const fbCands = Array.isArray(kr.candidates) ? kr.candidates : [];
+        if (fbName || fbCands.length) {
+          const label = fbName || (fbCands[0] && fbCands[0].name) || '';
+          return {
+            results: [],
+            source: 'fallback',
+            fallbackName: fbName,
+            candidates: fbCands,
+            note: fbCands.length
+              ? `바코드(${clean}) 제품을 '${label}'(으)로 찾았어요 · 탭해서 적용`
+              : `바코드(${clean}) 제품명('${label}')을 찾았어요 · 제품명으로 바로 검색해 보세요`,
+          };
+        }
       } catch (err) { /* 네이티브 조회 실패 → Open Food Facts 폴백 */ }
     }
     // 2) Open Food Facts v2 (무료, API 키 불필요)
@@ -5880,6 +5960,7 @@
     const standalone = !!options.standalone || !draft;
     let sbProduct = null;
     let sbCode = '';
+    let lastLookupCode = '';
     let sbMealType = '';
     let sbAddingType = false;
     const ensureMealTypes = () => {
@@ -5966,7 +6047,7 @@
       window.__ironlogSheetCustomClose = () => { closeBarcode(); return true; };
       document.addEventListener('keydown', onKey);
 
-      const applyCandidate = (c) => {
+      const applyCandidate = (c, code) => {
         hideRescan();
         const it = draft.items[itemIdx];
         if (!it) return;
@@ -5994,6 +6075,8 @@
         it.fat = fat;
         // v36: 스캔한 제공량·영양값을 자동 계산 기준(base)으로 저장 (v45: 환산된 1개/1인분 기준)
         setItemBaseToCurrent(it);
+        // v60: 바코드→식품 매핑을 로컬 캐시에 기억해 다음 스캔부터 즉시 조회
+        rememberBarcodeProduct(code || lastLookupCode || sbCode, c);
         closeBarcode();
         showToast(c.source ? `${it.name} 영양정보를 불러왔어요 · ${c.source}` : `${it.name} 영양정보를 불러왔어요`);
       };
@@ -6127,6 +6210,8 @@
           const types2 = ensureMealTypes();
           const mealType = types2.includes(sbMealType) ? sbMealType : (types2[0] || '간식');
           const now = new Date();
+          // v60: 식단에 추가한 바코드→제품 매핑을 로컬 캐시에 저장
+          rememberBarcodeProduct(sbCode, sbProduct);
           saveDietLog({
             id: uid('diet_'),
             dateKey: dietDate,
@@ -6149,6 +6234,7 @@
       const showStandaloneResult = (c, code) => {
         sbProduct = c;
         sbCode = code;
+        rememberBarcodeProduct(code, c);
         const types = ensureMealTypes();
         const byHour = mealTypeByHour(new Date().getHours());
         if (!sbMealType || !types.includes(sbMealType)) sbMealType = types.includes(byHour) ? byHour : types[0];
@@ -6159,6 +6245,37 @@
         noteEl.className = 'bc-note ok';
         noteEl.textContent = `바코드(${code}) 조회 성공 · 식사 구분을 고르고 식단에 추가하세요`;
         drawStandalonePanel();
+      };
+
+      // v60: 바코드로 정확한 영양성분을 못 찾았을 때 — 한글 제품명으로 음식 검색 시트를 열어 자동 검색한다.
+      const searchByFallbackName = (name, code) => {
+        const q = String(name || '').trim();
+        if (!q) return;
+        if (standalone || !draft || !Array.isArray(draft.items) || !draft.items[itemIdx]) {
+          const now = new Date();
+          const nd = {
+            id: null,
+            dateKey: dietDate,
+            timeStr: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+            mealType: mealTypeByHour(now.getHours()),
+            mealName: '',
+            note: code ? `바코드 ${code} · 제품명 '${q}' 검색` : `제품명 '${q}' 검색`,
+            photo: '',
+            items: [{ name: q, amount: '1인분', kcal: 0, carbs: 0, protein: 0, fat: 0 }],
+            _autoSearchIdx: 0,
+          };
+          closeBarcode();
+          openDietReviewSheet(nd);
+          return;
+        }
+        const it = draft.items[itemIdx];
+        it.name = q;
+        draft._autoSearchIdx = itemIdx;
+        closeBarcode();
+      };
+      const wireFallbackNameSearch = (fbName, code) => {
+        const btn = resultsEl.querySelector('#bc-name-search-btn');
+        if (btn) btn.onclick = () => searchByFallbackName(fbName || btn.dataset.fallbackName, code);
       };
 
       const runLookup = async (rawCode) => {
@@ -6177,6 +6294,7 @@
           return;
         }
         manualInput.value = code;
+        lastLookupCode = code;
         looking = true;
         lookupBtn.disabled = true;
         hideRescan();
@@ -6192,7 +6310,7 @@
         lookupBtn.disabled = false;
         if (out.results && out.results.length === 1) {
           if (standalone) { showStandaloneResult(out.results[0], code); return; }
-          applyCandidate(out.results[0]); return;
+          applyCandidate(out.results[0], code); return;
         }
         if (out.results && out.results.length > 1) {
           noteEl.textContent = standalone
@@ -6209,9 +6327,48 @@
             b.onclick = () => {
               const c = out.results[Number(b.dataset.bcPick)];
               if (standalone) showStandaloneResult(c, code);
-              else applyCandidate(c);
+              else applyCandidate(c, code);
             };
           });
+          return;
+        }
+        // v60: 정확한 영양성분은 없지만 이름·후보를 찾은 경우 — 후보 목록과 '제품명으로 바로 검색' 버튼을 보여 준다
+        const fbCands = Array.isArray(out.candidates) ? out.candidates : [];
+        const fbName = String(out.fallbackName || '').trim();
+        if (fbCands.length) {
+          noteEl.className = 'bc-note ok';
+          noteEl.textContent = out.note || `바코드(${code}) 제품을 '${fbName || fbCands[0].name}'(으)로 찾았어요 · 탭해서 적용`;
+          resultsEl.innerHTML = fbCands.map((c, ci) => {
+            const cc = Object.assign({}, c, { serving: c.serving || '100g당' });
+            return `
+            <button type="button" class="dr-search-result" data-bc-cand="${ci}">
+              <div class="dr-sr-top"><span class="dr-sr-name">${esc(cc.name)}</span><span class="dr-sr-kcal">${fmtVol(cc.kcal)} kcal</span></div>
+              <div class="dr-sr-meta">${esc([cc.brand, cc.category].filter(Boolean).join(' · ') || '제품 정보')} · ${esc(cc.serving)} · 탄 ${fmtNum(cc.carbs)} · 단 ${fmtNum(cc.protein)} · 지 ${fmtNum(cc.fat)}</div>
+              <div class="dr-sr-src">${esc(cc.source || '식약처·HACCP DB')} · 100g당 기준</div>
+            </button>
+          `;
+          }).join('') + (fbName ? `<button type="button" class="btn block bc-name-search-btn" id="bc-name-search-btn" data-fallback-name="${esc(fbName)}">제품명으로 바로 검색 · ${esc(fbName)}</button>` : '');
+          resultsEl.querySelectorAll('[data-bc-cand]').forEach(b => {
+            b.onclick = () => {
+              const raw = fbCands[Number(b.dataset.bcCand)];
+              if (!raw) return;
+              const c = Object.assign({}, raw, { serving: raw.serving || '100g당' });
+              rememberBarcodeProduct(code, c);
+              if (standalone) showStandaloneResult(c, code);
+              else applyCandidate(c, code);
+            };
+          });
+          wireFallbackNameSearch(fbName, code);
+          return;
+        }
+        if (fbName) {
+          noteEl.className = 'bc-note err';
+          noteEl.textContent = out.note || `바코드(${code}) 제품명('${fbName}')을 찾았어요 · 제품명으로 바로 검색해 보세요`;
+          resultsEl.innerHTML = `<button type="button" class="btn block bc-name-search-btn" id="bc-name-search-btn" data-fallback-name="${esc(fbName)}">제품명으로 바로 검색 · ${esc(fbName)}</button>`;
+          wireFallbackNameSearch(fbName, code);
+          lastScannedCode = code;
+          lastScannedAt = Date.now();
+          showRescan();
           return;
         }
         noteEl.className = 'bc-note err';
@@ -7320,7 +7477,7 @@
             saveDietFav({
               id: uid('dfav_'),
               mealName: name,
-              mealType: draft.mealType || '간식',
+              // v60: 자주 먹는 식단은 식사 구분을 고정하지 않는다 — mealType 저장 안 함
               items: cleaned.map(itemForSave),
               createdAt: Date.now(),
             });
@@ -7360,6 +7517,16 @@
           renderApp();
           showToast(isEdit ? '식단을 수정했어요' : '식단을 기록했어요!');
         };
+        // v60: 바코드 시트의 '제품명으로 바로 검색'으로 열린 경우 첫 항목 검색을 자동 실행한다
+        if (draft._autoSearchIdx !== undefined && draft._autoSearchIdx !== null) {
+          const autoIdx = Number(draft._autoSearchIdx);
+          draft._autoSearchIdx = null;
+          if (draft.items[autoIdx] && (draft.items[autoIdx].name || '').trim()) {
+            setTimeout(() => {
+              try { runFoodSearch(autoIdx); } catch (e) {}
+            }, 90);
+          }
+        }
       }, { key: 'dietreview:' + (isEdit ? 'edit' : 'new'), reopen: () => openDietReviewSheet(draft) });
     };
     draw();
@@ -8352,15 +8519,19 @@
       <div class="fav-strip" id="diet-fav-strip">
         ${dietFavs.map(f => {
           const ft = calcMealTotals(f.items);
+          const names = (f.items || []).map(it => (it.name || '').trim()).filter(Boolean);
+          const summary = names.slice(0, 2).join(' · ') + (names.length > 2 ? ` 외 ${names.length - 2}개` : '');
           return `
-            <button class="fav-chip" data-dfav-add="${f.id}" aria-label="${esc(f.mealName)} ${fmtVol(ft.kcal)} kcal 바로 추가">
+            <button class="fav-chip" data-dfav-add="${f.id}" aria-label="${esc(f.mealName)} ${fmtVol(ft.kcal)} kcal · 식사 구분 선택해서 추가">
               <span class="fav-name">${esc(f.mealName)}</span>
               <span class="fav-kcal">${fmtVol(ft.kcal)} kcal</span>
+              <span class="fav-meta">탄 ${fmtNum(ft.carbs)}g · 단 ${fmtNum(ft.protein)}g · 지 ${fmtNum(ft.fat)}g</span>
+              <span class="fav-sub">${esc(summary || `${(f.items || []).length}개 항목`)}</span>
             </button>
           `;
         }).join('')}
       </div>
-    ` : `<div class="fav-empty">식단을 기록·확인할 때 <b>자주 먹는 식단에 저장</b>을 누르면, 여기서 버튼 한 번으로 바로 추가할 수 있어요.</div>`;
+    ` : `<div class="fav-empty">식단을 기록·확인할 때 <b>자주 먹는 식단에 저장</b>을 누르면, 여기서 식사 구분만 골라 바로 추가할 수 있어요.</div>`;
 
     const kcalHtml = kOver
       ? `<span class="dv2-hero-kcal is-over">${fmtVol(Math.abs(remain))}<span>kcal 초과</span></span>`
@@ -8409,17 +8580,17 @@
         </button>
       `}
 
-      <div class="sec-head dv2-sec-head">
-        <h2 class="sec-title dv2-sec-title">자주 먹는 식단</h2>
-        <button class="dv2-sec-plus" id="diet-fav-manage-btn" type="button" aria-label="자주 먹는 식단 관리" title="자주 먹는 식단 관리">+</button>
-      </div>
-      ${favsHtml}
-
-      <div class="sec-head dv2-sec-head">
+      <div class="sec-head dv2-sec-head" id="diet-today-sec-head">
         <h2 class="sec-title dv2-sec-title">오늘 기록 (${dayMeals.length}끼)</h2>
         ${dayMeals.length > 1 ? `<span class="diet-order-hint">길게 눌러 순서 변경</span>` : ''}
       </div>
       <div id="diet-meal-list" class="diet-meal-list">${mealsHtml}</div>
+
+      <div class="sec-head dv2-sec-head" id="diet-fav-sec-head">
+        <h2 class="sec-title dv2-sec-title">자주 먹는 식단</h2>
+        <button class="dv2-sec-plus" id="diet-fav-manage-btn" type="button" aria-label="자주 먹는 식단 관리" title="자주 먹는 식단 관리">+</button>
+      </div>
+      ${favsHtml}
 
       <button class="diet-goal-calc-card" id="diet-goal-calc-btn">
         <span class="diet-goal-calc-icon">${glyph('calc')}</span>
@@ -8433,14 +8604,72 @@
   }
 
   // ---- v56: 자주 먹는 식단 관리 시트 (추가 저장은 식단 기록/확인 시트에서, 여기서는 삭제) ----
+  // ---- v60: 식사 구분 고정 해제 — 칩을 누르면 식사 구분 선택 시트에서 고른 뒤 추가한다 ----
+  function ensureDietMealTypesList() {
+    if (!Array.isArray(settings.mealTypes) || !settings.mealTypes.length) {
+      settings.mealTypes = DEFAULT_MEAL_TYPES.slice();
+    }
+    return settings.mealTypes;
+  }
+  function addDietFavToMeal(fav, mealType) {
+    if (!fav) return;
+    const type = String(mealType || '').trim() || ensureDietMealTypesList()[0] || '간식';
+    const now = new Date();
+    saveDietLog({
+      id: uid('diet_'),
+      dateKey: dietDate,
+      timeStr: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+      mealType: type,
+      mealName: fav.mealName,
+      note: '자주 먹는 식단에서 추가',
+      photo: '',
+      items: JSON.parse(JSON.stringify(fav.items || [])),
+      createdAt: Date.now(),
+    });
+    closeSheet();
+    renderApp();
+    showToast(`"${fav.mealName}" ${type}에 추가했어요!`);
+  }
+  function openDietFavMealPickerSheet(fav) {
+    if (!fav) return;
+    const f = dietFavs.find(x => x.id === fav.id) || fav;
+    const types = ensureDietMealTypesList().slice();
+    const ft = calcMealTotals(f.items);
+    const names = (f.items || []).map(it => (it.name || '').trim()).filter(Boolean);
+    const summary = names.length ? names.join(' · ') : '음식 정보 없음';
+    openSheet('어느 식사에 추가할까요?', `
+      <div class="dfav-pick-card">
+        <div class="dfav-pick-name">${esc(f.mealName)}</div>
+        <div class="dfav-pick-meta">${fmtVol(ft.kcal)} kcal · 탄 ${fmtNum(ft.carbs)}g · 단 ${fmtNum(ft.protein)}g · 지 ${fmtNum(ft.fat)}g</div>
+        <div class="dfav-pick-items">${esc(summary)}</div>
+      </div>
+      <div class="dfav-pick-label">추가할 식사 구분을 골라 주세요</div>
+      <div class="dfav-pick-grid" id="dfav-pick-grid">
+        ${types.map(t => `<button type="button" class="dfav-pick-btn" data-dfav-pick="${esc(t)}">${esc(t)}</button>`).join('')}
+      </div>
+      <div class="dfav-pick-foot">
+        <button type="button" class="dfav-pick-manage" id="dfav-pick-manage-btn">자주 먹는 식단 관리</button>
+      </div>
+    `, (sBody) => {
+      sBody.querySelectorAll('[data-dfav-pick]').forEach(b => {
+        b.onclick = () => addDietFavToMeal(f, b.dataset.dfavPick);
+      });
+      const mg = sBody.querySelector('#dfav-pick-manage-btn');
+      if (mg) mg.onclick = () => { closeSheet(); openDietFavManageSheet(); };
+    }, { key: 'dietfavpick:' + f.id, reopen: () => openDietFavMealPickerSheet(f) });
+  }
+
   function openDietFavManageSheet() {
     const listHtml = dietFavs.length ? dietFavs.map(f => {
       const ft = calcMealTotals(f.items);
+      const names = (f.items || []).map(it => (it.name || '').trim()).filter(Boolean);
+      const summary = names.slice(0, 3).join(' · ') + (names.length > 3 ? ` 외 ${names.length - 3}개` : '');
       return `
         <div class="dfav-manage-row">
           <div class="dfav-manage-main">
             <div class="dfav-manage-name">${esc(f.mealName)}</div>
-            <div class="dfav-manage-sub">${esc(f.mealType || '간식')} · ${fmtVol(ft.kcal)} kcal · 탄 ${fmtNum(ft.carbs)} / 단 ${fmtNum(ft.protein)} / 지 ${fmtNum(ft.fat)}</div>
+            <div class="dfav-manage-sub">${fmtVol(ft.kcal)} kcal · 탄 ${fmtNum(ft.carbs)} / 단 ${fmtNum(ft.protein)} / 지 ${fmtNum(ft.fat)}</div>
+            <div class="dfav-manage-sub dfav-manage-items">${esc(summary || '음식 정보 없음')}</div>
           </div>
           <button class="btn danger sm" data-dfav-manage-del="${f.id}" type="button">삭제</button>
         </div>
@@ -8449,7 +8678,7 @@
 
     openSheet('자주 먹는 식단 관리', `
       <div style="font-size:12.5px;color:var(--quiet);line-height:1.5;margin:0 0 12px;">
-        식단을 기록·확인할 때 <b style="color:var(--text);">자주 먹는 식단에 저장</b>을 누르면 여기에 추가돼요.<br>식단 탭의 가로 목록에서 칩을 누르면 오늘 식단에 바로 추가됩니다.
+        식단을 기록·확인할 때 <b style="color:var(--text);">자주 먹는 식단에 저장</b>을 누르면 여기에 추가돼요.<br>식단 탭의 가로 목록에서 칩을 누르면 <b style="color:var(--text);">아침·점심·저녁·간식</b> 중 어디에 추가할지 골라서 바로 기록됩니다.
       </div>
       <div id="dfav-manage-list">${listHtml}</div>
     `, (sBody) => {
@@ -9037,20 +9266,8 @@
         b.onclick = () => {
           const f = dietFavs.find(x => x.id === b.dataset.dfavAdd);
           if (!f) return;
-          const now = new Date();
-          saveDietLog({
-            id: uid('diet_'),
-            dateKey: dietDate,
-            timeStr: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
-            mealType: f.mealType || mealTypeByHour(now.getHours()),
-            mealName: f.mealName,
-            note: '자주 먹는 식단에서 추가',
-            photo: '',
-            items: JSON.parse(JSON.stringify(f.items || [])),
-            createdAt: Date.now(),
-          });
-          renderApp();
-          showToast(`"${f.mealName}" 추가했어요!`);
+          // v60: 기존 저장본의 mealType 이 있더라도 쓰지 않고 항상 식사 구분을 고르게 한다
+          openDietFavMealPickerSheet(f);
         };
       });
       app.querySelectorAll('[data-dfav-del]').forEach(b => {
