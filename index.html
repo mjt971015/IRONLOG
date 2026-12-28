@@ -265,7 +265,7 @@ input:focus, select:focus, textarea:focus {
   padding: 20px;
   margin-bottom: 14px;
   color: #FFFFFF;
-  background: radial-gradient(circle at 88% 16%, rgba(249, 115, 22, 0.36), transparent 46%), radial-gradient(circle at 10% 94%, rgba(120, 72, 40, 0.34), transparent 52%), linear-gradient(135deg, #2B1A10 0%, #1A120E 55%, #3B2316 100%);
+  background: var(--preset-charcoal);
 }
 
 /* IRONLOG hero brand header */
@@ -396,61 +396,8 @@ input:focus, select:focus, textarea:focus {
   gap: 4px;
 }
 
-/* v55: 오늘 추천 루틴 배너 */
-.rec-banner {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 14px 16px;
-  margin-bottom: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.rec-info {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.rec-eyebrow {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--orange);
-}
-.rec-name {
-  font-size: 17px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.rec-meta {
-  font-size: 12px;
-  color: var(--quiet);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.rec-start {
-  height: 38px;
-  padding: 0 15px;
-  border-radius: 999px;
-  background: var(--orange);
-  color: #111214;
-  font-size: 13px;
-  font-weight: 800;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.rec-start .glyph, .play-btn .glyph { fill: currentColor; stroke-width: 1.2; }
+/* v57: 오늘 추천 배너 제거 — .play-btn 아이콘 스타일만 유지 */
+.play-btn .glyph { fill: currentColor; stroke-width: 1.2; }
 
 /* v55: 콤팩트 루틴 목록 */
 .routine-list {
@@ -1481,10 +1428,7 @@ input:focus, select:focus, textarea:focus {
 .macro-mini-fill.p { background: #FB923C; }
 .macro-mini-fill.f { background: #FBBF24; }
 
-/* v25: Diet hero calorie card — Dark Forest Green theme (식단 탭 전용) */
-.hero-card.diet-hero-card {
-  background: linear-gradient(135deg, #0E2A23 0%, #154034 55%, #1C5644 100%);
-}
+/* v25: Diet hero calorie card — v57: 기본 배경은 차콜 블랙(공통 .hero-card와 동일, data-card-color로 덮어씀) */
 .diet-hero-card .diet-kcal-track { background: rgba(255, 255, 255, 0.14); }
 .diet-hero-card .diet-kcal-fill { background: linear-gradient(90deg, #34D399, #6EE7B7); }
 .diet-hero-card .macro-box {

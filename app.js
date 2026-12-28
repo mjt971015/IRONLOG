@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 56;
-  const APP_VERSION_NAME = '1.1.54';
+  const APP_VERSION_CODE = 57;
+  const APP_VERSION_NAME = '1.1.55';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -65,7 +65,7 @@
     mealTypes: ['아침', '점심', '저녁', '간식'],
     customMealTypes: [],
     dietCardOrder: {},
-    theme: 'system', startCardColor: 'espresso', dietCardColor: 'forest',
+    theme: 'system', startCardColor: 'charcoal', dietCardColor: 'charcoal',
   };
   let customExercises = [];
   let favSet = new Set();
@@ -660,7 +660,7 @@
       mealTypes: DEFAULT_MEAL_TYPES.slice(),
       customMealTypes: [],
       dietCardOrder: {},
-      theme: 'system', startCardColor: 'espresso', dietCardColor: 'forest',
+      theme: 'system', startCardColor: 'charcoal', dietCardColor: 'charcoal',
     };
     const sRaw = localStorage.getItem(KEY_SETTINGS);
     if (sRaw) {
@@ -764,8 +764,8 @@
   ];
   function normalizeThemeSettings() {
     if (!['system', 'dark', 'light'].includes(settings.theme)) settings.theme = 'system';
-    if (!CARD_COLOR_PRESETS.some(p => p.key === settings.startCardColor)) settings.startCardColor = 'espresso';
-    if (!CARD_COLOR_PRESETS.some(p => p.key === settings.dietCardColor)) settings.dietCardColor = 'forest';
+    if (!CARD_COLOR_PRESETS.some(p => p.key === settings.startCardColor)) settings.startCardColor = 'charcoal';
+    if (!CARD_COLOR_PRESETS.some(p => p.key === settings.dietCardColor)) settings.dietCardColor = 'charcoal';
   }
   function cardColorKey(key, def) {
     return CARD_COLOR_PRESETS.some(p => p.key === key) ? key : def;
@@ -3032,8 +3032,8 @@
   // ---- Settings & Strong CSV Import/Export ----
   function openSettingsSheet() {
     const curTheme = ['dark', 'light'].includes(settings.theme) ? settings.theme : 'system';
-    const startColorKey = cardColorKey(settings.startCardColor, 'espresso');
-    const dietColorKey = cardColorKey(settings.dietCardColor, 'forest');
+    const startColorKey = cardColorKey(settings.startCardColor, 'charcoal');
+    const dietColorKey = cardColorKey(settings.dietCardColor, 'charcoal');
     openSheet('설정 & Strong 데이터', `
       <div class="field setting-theme-block">
         <label>화면 테마</label>
@@ -3043,7 +3043,7 @@
         <div class="card-color-row">
           <div class="card-color-head">
             <label>운동 시작 카드 색</label>
-            <span class="card-color-name" id="set-start-color-name">${cardColorLabel(settings.startCardColor, 'espresso')}</span>
+            <span class="card-color-name" id="set-start-color-name">${cardColorLabel(settings.startCardColor, 'charcoal')}</span>
           </div>
           <div class="card-swatches" role="group" aria-label="운동 시작 카드 색">
             ${CARD_COLOR_PRESETS.map(p => `<button type="button" class="card-swatch ${startColorKey === p.key ? 'active' : ''}" data-preset="${p.key}" data-start-color="${p.key}" aria-label="${p.label}" title="${p.label}" aria-pressed="${startColorKey === p.key ? 'true' : 'false'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg></button>`).join('')}
@@ -3052,7 +3052,7 @@
         <div class="card-color-row">
           <div class="card-color-head">
             <label>식단 카드 색</label>
-            <span class="card-color-name" id="set-diet-color-name">${cardColorLabel(settings.dietCardColor, 'forest')}</span>
+            <span class="card-color-name" id="set-diet-color-name">${cardColorLabel(settings.dietCardColor, 'charcoal')}</span>
           </div>
           <div class="card-swatches" role="group" aria-label="식단 카드 색">
             ${CARD_COLOR_PRESETS.map(p => `<button type="button" class="card-swatch ${dietColorKey === p.key ? 'active' : ''}" data-preset="${p.key}" data-diet-color="${p.key}" aria-label="${p.label}" title="${p.label}" aria-pressed="${dietColorKey === p.key ? 'true' : 'false'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg></button>`).join('')}
@@ -3203,20 +3203,20 @@
       });
       body.querySelectorAll('[data-start-color]').forEach(b => {
         b.onclick = () => {
-          settings.startCardColor = cardColorKey(b.dataset.startColor, 'espresso');
+          settings.startCardColor = cardColorKey(b.dataset.startColor, 'charcoal');
           saveSettings();
           openSettingsSheet();
           renderApp();
-          showToast(`운동 시작 카드 색: ${cardColorLabel(settings.startCardColor, 'espresso')}`);
+          showToast(`운동 시작 카드 색: ${cardColorLabel(settings.startCardColor, 'charcoal')}`);
         };
       });
       body.querySelectorAll('[data-diet-color]').forEach(b => {
         b.onclick = () => {
-          settings.dietCardColor = cardColorKey(b.dataset.dietColor, 'forest');
+          settings.dietCardColor = cardColorKey(b.dataset.dietColor, 'charcoal');
           saveSettings();
           openSettingsSheet();
           renderApp();
-          showToast(`식단 카드 색: ${cardColorLabel(settings.dietCardColor, 'forest')}`);
+          showToast(`식단 카드 색: ${cardColorLabel(settings.dietCardColor, 'charcoal')}`);
         };
       });
       body.querySelector('#set-kg').onclick = () => { settings.unit = 'kg'; saveSettings(); openSettingsSheet(); renderApp(); };
@@ -4022,7 +4022,7 @@
     }
   }
 
-  // ---- v55: 운동 시작 탭 리디자인 — 콤팩트 루틴 행 · 오늘 추천(가장 오래 쉰 루틴) · 추천 프로그램 접기 ----
+  // ---- v55: 운동 시작 탭 리디자인 — 콤팩트 루틴 행 · 추천 프로그램 접기 (v57: 오늘 추천 배너 제거) ----
   function tplExPreview(tpl, max) {
     const lim = max || 3;
     const names = (tpl.exercises || []).map(id => (getEx(id) || {}).ko || id);
@@ -4030,52 +4030,10 @@
     const head = names.slice(0, lim).join(' · ');
     return names.length > lim ? `${head} 외 ${names.length - lim}종` : head;
   }
-  function pickTodayRecommendation() {
-    if (!templates.length) return null;
-    const lastDone = {};
-    templates.forEach(t => { lastDone[t.id] = 0; });
-    const norm = s => String(s == null ? '' : s).trim().toLowerCase();
-    logs.forEach(l => {
-      const t = l.endedAt || l.startedAt || 0;
-      if (!t) return;
-      const logName = norm(l.name);
-      const logIds = new Set((l.exercises || []).map(e => e && e.id).filter(Boolean));
-      templates.forEach(tpl => {
-        let hit = false;
-        if (l.tplId && l.tplId === tpl.id) hit = true;
-        if (!hit && logName && norm(tpl.name) === logName) hit = true;
-        if (!hit && logIds.size && (tpl.exercises || []).length) {
-          const tplIds = tpl.exercises || [];
-          const overlap = tplIds.filter(id => logIds.has(id)).length;
-          if (overlap >= Math.ceil(tplIds.length / 2)) hit = true;
-        }
-        if (hit && t > lastDone[tpl.id]) lastDone[tpl.id] = t;
-      });
-    });
-    // 지금까지 해 본 루틴 중 가장 오래 쉰 루틴. 일치하는 기록이 하나도 없으면 첫 루틴.
-    let best = null;
-    let bestTime = 0;
-    templates.forEach(tpl => {
-      const time = lastDone[tpl.id];
-      if (time > 0 && (!best || time < bestTime)) { best = tpl; bestTime = time; }
-    });
-    return best || templates[0];
-  }
   function renderStartTab() {
     const wk = getWeekStats();
     const streak = getStreakWeeks();
     const quote = getDailyWorkoutQuote();
-    const rec = pickTodayRecommendation();
-
-    const recBanner = rec ? `
-      <div class="rec-banner" id="rec-banner">
-        <div class="rec-info">
-          <span class="rec-eyebrow">오늘 추천</span>
-          <span class="rec-name">${esc(rec.name)}</span>
-          <span class="rec-meta">${esc(tplExPreview(rec, 3))}</span>
-        </div>
-        <button class="rec-start" type="button" id="rec-start-btn" data-tpl-start="${rec.id}" aria-label="${esc(rec.name)} 시작">${glyph('play', 'glyph-sm')} 시작</button>
-      </div>` : '';
 
     const tplRows = templates.map(tpl => `
       <div class="routine-row" role="button" tabindex="0" data-tpl-edit="${tpl.id}" aria-label="${esc(tpl.name)} 편집">
@@ -4098,7 +4056,7 @@
         </div>
       </div>
 
-      <div class="hero-card" data-card-color="${cardColorKey(settings.startCardColor, 'espresso')}">
+      <div class="hero-card" data-card-color="${cardColorKey(settings.startCardColor, 'charcoal')}">
         <div class="hero-streak">🔥 ${streak}주 연속</div>
         <div class="hero-quote">
           <div class="hero-quote-text">"${esc(quote.text)}"</div>
@@ -4116,8 +4074,6 @@
         </div>
         <button class="hero-cta" id="start-empty-btn">${glyph('plus', 'glyph-sm')} ${activeWorkout ? '진행 중인 운동 이어하기' : `${getTimeOfDayWorkoutName()} 시작`}</button>
       </div>
-
-      ${recBanner}
 
       <div class="sec-head">
         <h2 class="sec-title">내 루틴 <span>(${templates.length})</span></h2>
@@ -8345,7 +8301,7 @@
     const remain = goals.kcal - dayTotals.kcal;
     const hasKey = !!(settings.geminiKey || '').trim();
     const pct = (v, g) => Math.min(100, Math.round((v / Math.max(1, g)) * 100));
-    const dietCardColor = cardColorKey(settings.dietCardColor, 'forest');
+    const dietCardColor = cardColorKey(settings.dietCardColor, 'charcoal');
     const bowlSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M6 12a6 6 0 0 0 12 0M12 6v3M16 5l-1 3"/></svg>';
 
     const macroRow = (name, val, goal, color) => {
