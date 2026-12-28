@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 54;
-  const APP_VERSION_NAME = '1.1.52';
+  const APP_VERSION_CODE = 55;
+  const APP_VERSION_NAME = '1.1.53';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -29,6 +29,7 @@
   let restRaf = null;
   let restState = null; // { endAt, totalSec, exName }
   let recDayState = {}; // v24: selected day per recommended routine card
+  let recExpanded = false; // v55: 추천 루틴 프로그램 토글(기본 접힘)
   let wakeLockSentinel = null;
   let toastTimer = null;
   let toastFadeTimer = null;
@@ -3920,28 +3921,72 @@
     }
   }
 
+  // ---- v55: 운동 시작 탭 리디자인 — 콤팩트 루틴 행 · 오늘 추천(가장 오래 쉰 루틴) · 추천 프로그램 접기 ----
+  function tplExPreview(tpl, max) {
+    const lim = max || 3;
+    const names = (tpl.exercises || []).map(id => (getEx(id) || {}).ko || id);
+    if (!names.length) return '운동을 추가해 주세요';
+    const head = names.slice(0, lim).join(' · ');
+    return names.length > lim ? `${head} 외 ${names.length - lim}종` : head;
+  }
+  function pickTodayRecommendation() {
+    if (!templates.length) return null;
+    const lastDone = {};
+    templates.forEach(t => { lastDone[t.id] = 0; });
+    const norm = s => String(s == null ? '' : s).trim().toLowerCase();
+    logs.forEach(l => {
+      const t = l.endedAt || l.startedAt || 0;
+      if (!t) return;
+      const logName = norm(l.name);
+      const logIds = new Set((l.exercises || []).map(e => e && e.id).filter(Boolean));
+      templates.forEach(tpl => {
+        let hit = false;
+        if (l.tplId && l.tplId === tpl.id) hit = true;
+        if (!hit && logName && norm(tpl.name) === logName) hit = true;
+        if (!hit && logIds.size && (tpl.exercises || []).length) {
+          const tplIds = tpl.exercises || [];
+          const overlap = tplIds.filter(id => logIds.has(id)).length;
+          if (overlap >= Math.ceil(tplIds.length / 2)) hit = true;
+        }
+        if (hit && t > lastDone[tpl.id]) lastDone[tpl.id] = t;
+      });
+    });
+    // 지금까지 해 본 루틴 중 가장 오래 쉰 루틴. 일치하는 기록이 하나도 없으면 첫 루틴.
+    let best = null;
+    let bestTime = 0;
+    templates.forEach(tpl => {
+      const time = lastDone[tpl.id];
+      if (time > 0 && (!best || time < bestTime)) { best = tpl; bestTime = time; }
+    });
+    return best || templates[0];
+  }
   function renderStartTab() {
     const wk = getWeekStats();
-    const totalEx = allExercises().length;
     const streak = getStreakWeeks();
+    const quote = getDailyWorkoutQuote();
+    const rec = pickTodayRecommendation();
 
-    const tplCards = templates.map(tpl => {
-      const names = (tpl.exercises || []).map(id => (getEx(id) || {}).ko || id);
-      const preview = names.slice(0, 4).join(', ') + (names.length > 4 ? ` 외 ${names.length - 4}종` : '');
-      return `
-        <div class="tpl-card">
-          <div class="tpl-card-head">
-            <h3 class="tpl-name">${esc(tpl.name)}</h3>
-            <button class="icon-btn fill" style="width:32px;height:32px;" data-tpl-edit="${tpl.id}" aria-label="편집">${glyph('pencil', 'glyph-sm')}</button>
-          </div>
-          <div class="tpl-meta">${esc(preview || '운동을 추가해 주세요')}</div>
-          <div class="tpl-actions">
-            <button class="tpl-start-chip" data-tpl-start="${tpl.id}">${glyph('play', 'glyph-sm')} 바로 시작</button>
-          </div>
+    const recBanner = rec ? `
+      <div class="rec-banner" id="rec-banner">
+        <div class="rec-info">
+          <span class="rec-eyebrow">오늘 추천</span>
+          <span class="rec-name">${esc(rec.name)}</span>
+          <span class="rec-meta">${esc(tplExPreview(rec, 3))}</span>
         </div>
-      `;
-    }).join('');
+        <button class="rec-start" type="button" id="rec-start-btn" data-tpl-start="${rec.id}" aria-label="${esc(rec.name)} 시작">${glyph('play', 'glyph-sm')} 시작</button>
+      </div>` : '';
+
+    const tplRows = templates.map(tpl => `
+      <div class="routine-row" role="button" tabindex="0" data-tpl-edit="${tpl.id}" aria-label="${esc(tpl.name)} 편집">
+        <div class="routine-left">
+          <div class="routine-name">${esc(tpl.name)}</div>
+          <div class="routine-meta">${esc(tplExPreview(tpl, 3))}</div>
+        </div>
+        <button class="play-btn" type="button" data-tpl-start="${tpl.id}" aria-label="${esc(tpl.name)} 바로 시작">${glyph('play', 'glyph-sm')}</button>
+      </div>
+    `).join('');
     const recCards = renderRecCardsHtml();
+    const recToggleLabel = recExpanded ? '추천 루틴 프로그램 닫기 ▴' : '추천 루틴 프로그램 보기 ▾';
 
     return `
       <div class="${pageHeadCls()}">
@@ -3953,46 +3998,38 @@
       </div>
 
       <div class="hero-card">
+        <div class="hero-streak">🔥 ${streak}주 연속</div>
         <div class="hero-quote">
-          <div class="hero-quote-text">"${esc(getDailyWorkoutQuote().text)}"</div>
-          ${getDailyWorkoutQuote().author ? `<div class="hero-quote-author">— ${esc(getDailyWorkoutQuote().author)}</div>` : ''}
-        </div>
-        <div class="hero-top">
-          <div>
-            <p class="hero-title">이번 주 운동</p>
-            <div class="hero-big">${wk.weekCount}<span>회</span></div>
-          </div>
-          <span class="tag" style="background:rgb(255 255 255 / .16);color:#fff;">기구 DB ${totalEx}종</span>
+          <div class="hero-quote-text">"${esc(quote.text)}"</div>
+          <div class="hero-quote-author">— ${esc(quote.author || '오늘의 한 마디')}</div>
         </div>
         <div class="hero-metrics">
           <div class="hero-stat">
             <div class="hero-stat-label">주간 볼륨</div>
-            <div class="hero-stat-val">${fmtVol(wk.weekVol)}${settings.unit}</div>
+            <div class="hero-stat-val">${fmtVol(wk.weekVol)} <span>${esc(settings.unit)}</span></div>
           </div>
           <div class="hero-stat">
             <div class="hero-stat-label">주간 세트</div>
-            <div class="hero-stat-val">${wk.weekSets}</div>
-          </div>
-          <div class="hero-stat">
-            <div class="hero-stat-label">연속 주간</div>
-            <div class="hero-stat-val">${streak}주</div>
-            <div class="hero-stat-sub">주 3회+</div>
+            <div class="hero-stat-val">${wk.weekSets} <span>세트</span></div>
           </div>
         </div>
         <button class="hero-cta" id="start-empty-btn">${glyph('plus', 'glyph-sm')} ${activeWorkout ? '진행 중인 운동 이어하기' : `${getTimeOfDayWorkoutName()} 시작`}</button>
       </div>
 
-      <div class="sec-head">
-        <h2 class="sec-title">내 루틴 (${templates.length})</h2>
-        <button class="sec-action" id="new-tpl-btn">+ 루틴 만들기</button>
-      </div>
-      <div class="tpl-grid">${tplCards}</div>
+      ${recBanner}
 
-      <div class="sec-head" style="margin-top:22px;">
-        <h2 class="sec-title">추천 루틴</h2>
-        <span class="rec-count">대중적인 프로그램 ${RECOMMENDED_ROUTINES.length}개</span>
+      <div class="sec-head">
+        <h2 class="sec-title">내 루틴 <span>(${templates.length})</span></h2>
+        <button class="sec-action" id="new-tpl-btn" type="button">+ 만들기</button>
       </div>
-      <div class="rec-grid">${recCards}</div>
+      <div class="routine-list">${tplRows}</div>
+
+      <div class="rec-collapse">
+        <button class="more-link" id="toggle-rec-btn" type="button" aria-expanded="${recExpanded ? 'true' : 'false'}" aria-controls="rec-collapse-body">${recToggleLabel}</button>
+        <div class="rec-collapse-body" id="rec-collapse-body"${recExpanded ? '' : ' hidden'}>
+          <div class="rec-grid">${recCards}</div>
+        </div>
+      </div>
     `;
   }
 
@@ -8580,7 +8617,7 @@
   }
 
   function coachHeaderBtn() {
-    return `<button class="coach-pill" id="open-coach-btn" type="button" aria-label="아이언쌤에게 질문하기" title="아이언쌤에게 질문하기"><img class="coach-avatar coach-avatar-pill" src="${COACH_AVATAR}" alt=""><span>아이언쌤</span></button>`;
+    return `<button class="coach-pill" id="open-coach-btn" type="button" aria-label="AI PT쌤에게 질문하기" title="AI PT쌤에게 질문하기"><img class="coach-avatar coach-avatar-pill" src="${COACH_AVATAR}" alt=""><span>AI PT쌤</span></button>`;
   }
 
   function formatCoachText(text) {
@@ -8777,7 +8814,8 @@
       document.getElementById('start-empty-btn').onclick = () => startWorkout(getTimeOfDayWorkoutName(), [], null);
       document.getElementById('new-tpl-btn').onclick = () => openTemplateEditor(null);
       app.querySelectorAll('[data-tpl-start]').forEach(b => {
-        b.onclick = () => {
+        b.onclick = (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
           const tpl = templates.find(t => t.id === b.dataset.tplStart);
           if (tpl) startWorkout(tpl.name, tpl.exercises, tpl.id);
         };
@@ -8787,7 +8825,22 @@
           const tpl = templates.find(t => t.id === b.dataset.tplEdit);
           if (tpl) openTemplateEditor(tpl);
         };
+        b.onkeydown = (e) => {
+          if (e.target !== b) return;
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); b.click(); }
+        };
       });
+      // v55: 추천 루틴 프로그램 접기/펼치기
+      const recToggleBtn = document.getElementById('toggle-rec-btn');
+      const recBody = document.getElementById('rec-collapse-body');
+      if (recToggleBtn && recBody) {
+        recToggleBtn.onclick = () => {
+          recExpanded = !recExpanded;
+          recBody.hidden = !recExpanded;
+          recToggleBtn.textContent = recExpanded ? '추천 루틴 프로그램 닫기 ▴' : '추천 루틴 프로그램 보기 ▾';
+          recToggleBtn.setAttribute('aria-expanded', recExpanded ? 'true' : 'false');
+        };
+      }
       // v24: recommended routines — day chips, add to my routines, start right away
       app.querySelectorAll('[data-rec-day]').forEach(chip => {
         chip.onclick = () => {

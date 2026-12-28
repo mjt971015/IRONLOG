@@ -1,6 +1,6 @@
 {
-  "versionCode": 54,
-  "versionName": "1.1.52",
+  "versionCode": 55,
+  "versionName": "1.1.53",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "두유 영양성분 오류 수정(대두유·기름류 혼입 차단, 기본정보 집계 개선) + 원암 로우로우 머신(bk_52) 추가"
+  "notes": "운동 시작 화면 리디자인(연속 주간 히어로·오늘 추천 루틴·콤팩트 루틴 목록·추천 프로그램 접기) + AI PT쌤 버튼"
 }
