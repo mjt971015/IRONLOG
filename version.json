@@ -1,6 +1,6 @@
 {
-  "versionCode": 53,
-  "versionName": "1.1.51",
+  "versionCode": 54,
+  "versionName": "1.1.52",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "워크아웃 완료 효과음 추가 (반짝 띠링~ E5-B5-E6, 알림 볼륨 연동)"
+  "notes": "두유 영양성분 오류 수정(대두유·기름류 혼입 차단, 기본정보 집계 개선) + 원암 로우로우 머신(bk_52) 추가"
 }

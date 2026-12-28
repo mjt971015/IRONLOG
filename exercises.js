@@ -130,6 +130,7 @@ window.BUILTIN_EXERCISES = [
   ['bk_49', '스탠딩 T바 로우 머신', 'Standing T-Bar Row Machine', 'back', 'machine_plate', '등 전체/광배근', '스탠딩티바로우 티바로우머신', 'wr'],
   ['bk_50', '플레이트 틸트/인클라인 로우 머신', 'Plate-Loaded Incline Row Machine', 'back', 'machine_plate', '등 상부/중부', '틸트로우 인클라인로우머신 시코로로우 짐80로우', 'wr'],
   ['bk_51', '리버스 하이퍼 익스텐션', 'Reverse Hyperextension', 'back', 'machine_plate', '척추기립근/둔근', '리버스하이퍼 기립근', 'wr'],
+  ['bk_52', '원암 로우로우 머신 (스탠딩)', 'Standing One-Arm Low Row Machine', 'back', 'machine_plate', '광배근/등 중부', '원암로우로우 로우로우2 뉴텍로우로우 엠토쳐로우로우 스탠딩로우로우', 'wr'],
 
   // ================= 어깨 (SHOULDERS) =================
   ['sh_01', '바벨 오버헤드 프레스 (OHP)', 'Overhead Press (Barbell)', 'shoulders', 'barbell', '전면/측면 삼각근', '밀리터리프레스 OHP 오에이치피 숄더프레스', 'wr'],

@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 53;
-  const APP_VERSION_NAME = '1.1.51';
+  const APP_VERSION_CODE = 54;
+  const APP_VERSION_NAME = '1.1.52';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -4772,6 +4772,9 @@
   // ---- v45: 100g 기준 영양성분 → 음식 성격에 맞는 실생활 1회 제공 단위(1개·1인분·1잔·1병·1팩) 자동 환산 ----
   // [정규식(소문자·공백 정리), 단위, 1회 중량(g 또는 ml)]
   const SMART_SERVING_RULES = [
+    // v54: 가공 음료 우선 규칙 — "바나나우유"를 '바나나 1개(110g)', "사과주스"를 '사과 1개(200g)'로 잡던 충돌 방지
+    [/(바나나|딸기|초코|초콜릿|메론|멜론|커피|체리|수박|사과|복숭아|망고|블루베리|요구르트|아몬드|오트|귀리|땅콩|검은콩)\s*우유/, '잔', 200, 'ml'],
+    [/(사과|포도|오렌지|딸기|바나나|망고|복숭아|토마토|야채|케일|당근|블루베리|체리|수박|레몬|라임|자몽|키위|파인애플|아몬드|쌀)\s*주스/, '잔', 300, 'ml'],
     // 1개
     [/와퍼/, '개', 278],
     [/빅맥|버거|햄버거/, '개', 200],
@@ -4828,9 +4831,12 @@
     /포카칩|스낵|과자|칩$/,
     /견과|아몬드|호두|땅콩|캐슈|피스타치오/,
     /소스|드레싱|케첩|마요네즈|잼|시럽|설탕|소금/,
-    /파우더|분말|웨이|보충제|프로틴(?!\s?(음료|쉐이크|드링크))/,
+    /파우더|분말|가루|웨이|보충제|프로틴(?!\s?(음료|쉐이크|드링크))/,
     /쌀밥|현미밥|잡곡밥|(^|\s)쌀$|현미$|백미$|찹쌀$|멥쌀$|잡곡$/,
-    /기름|버터|올리브유/,
+    // v54: 유지류(기름)는 어떤 검색어 규칙(두유→1팩 등)에도 걸리지 않게 100g 유지 — 대두유/콩기름/포도씨유 등
+    /기름|버터|마가린|쇼트닝|라드|크림|대두유|콩기름|식용유|옥수수유|해바라기유|카놀라유|포도씨유|올리브유|현미유|유채유|채종유|면실유|미강유|팜유|코코넛유|아보카도유|땅콩기름|참깨유|오일/,
+    // v54: 식초·커피믹스·원두·티백·계란 요리는 100g 유지 (사과식초→'사과 1개', 커피믹스→'커피 1잔' 오환산 방지)
+    /식초|믹스|원두|티백|계란말이|계란찜|달걀찜|계란국|달걀국/,
     /^물$/,
   ];
   /**
@@ -5349,8 +5355,9 @@
       let koreanBaseInfo = null;
       try {
         const kr = await searchKoreanFoodNative(q);
-        koreanCandidates = kr.candidates;
-        koreanBaseInfo = kr.baseInfo;
+        const san = sanitizeKoreanFoodResult(q, kr.baseInfo, kr.candidates);
+        koreanCandidates = san.candidates;
+        koreanBaseInfo = san.baseInfo;
       } catch (err) { koreanCandidates = []; }
       if (koreanCandidates.length) return { results: [], koreanCandidates, koreanBaseInfo, source: 'korean', noKey: !hasKey };
     }
@@ -5549,6 +5556,27 @@
       hasMacros,
       source: '식약처·HACCP DB',
     };
+  }
+  // ---- v54: 유지류(대두유·콩기름 등) 오인식 방어 ----
+  // 두유 검색에 대두유(100g당 900kcal·지방 100g)가 섞여 기본정보가 1,710kcal가 되던 문제.
+  // 네이티브(식약처 DB 검색)에도 같은 규칙이 들어갔고, 여기서는 예외·구버전 응답을 한 번 더 거른다.
+  const FOOD_OIL_ENTRY_RE = /(대두유|옥수수유|해바라기유|카놀라유|포도씨유|올리브유|참기름|들기름|현미유|유채유|채종유|면실유|미강유|팜유|코코넛유|아보카도유|땅콩기름|고추씨유|홍화유|아마인유|겨자유|기름|식용유|유지|오일|마가린|쇼트닝|라드)/;
+  const FOOD_FAT_QUERY_RE = new RegExp(FOOD_OIL_ENTRY_RE.source + '|버터|크림|치즈');
+  function foodQueryAllowsFat(q) {
+    return FOOD_FAT_QUERY_RE.test(String(q || '').toLowerCase().replace(/\s+/g, ''));
+  }
+  function isOilLikeFoodEntry(entry) {
+    if (!entry) return false;
+    const text = `${entry.name || ''} ${entry.category || ''}`.toLowerCase().replace(/\s+/g, '');
+    if (FOOD_OIL_ENTRY_RE.test(text)) return true;
+    return (Number(entry.fat) || 0) >= 80; // 100g당 지방 80g 이상 = 순수 유지류
+  }
+  function sanitizeKoreanFoodResult(query, baseInfo, candidates) {
+    const list = Array.isArray(candidates) ? candidates : [];
+    if (foodQueryAllowsFat(query)) return { baseInfo: baseInfo || null, candidates: list };
+    const kept = list.filter(c => !isOilLikeFoodEntry(c));
+    const base = (baseInfo && !isOilLikeFoodEntry(baseInfo)) ? baseInfo : null;
+    return { baseInfo: base, candidates: kept };
   }
   // v39: 검색 결과 최상단 대표 영양성분(기본정보) 정규화
   function normalizeKoreanBaseInfo(b) {
