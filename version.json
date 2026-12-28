@@ -1,6 +1,6 @@
 {
-  "versionCode": 60,
-  "versionName": "1.1.58",
+  "versionCode": 61,
+  "versionName": "1.1.59",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "바코드 조회 개선(GS25·CU·세븐일레븐 제품명·영양성분 폴백 + 최근 바코드 즉시 조회), 식단 탭 '오늘 기록'을 '자주 먹는 식단' 위로 이동, 자주 먹는 식단 추가 시 식사 구분(아침·점심·저녁·간식) 선택"
+  "notes": "세트 유형에 S(싱글) 추가, 운동 중 PR 배지를 한 종목의 가장 높은 세트 1개에만 표시"
 }

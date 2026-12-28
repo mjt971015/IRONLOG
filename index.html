@@ -959,6 +959,11 @@ input:focus, select:focus, textarea:focus {
 .set-type-pop-badge.W { color: var(--amber); }
 .set-type-pop-badge.D { color: var(--accent); }
 .set-type-pop-badge.F { color: var(--red); }
+.set-type-pop-badge.S { color: #7C3AED; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .set-type-pop-badge.S { color: #A78BFA; }
+}
+:root[data-theme="dark"] .set-type-pop-badge.S { color: #A78BFA; }
 .set-type-pop-badge.del { color: var(--red); font-size: 15px; }
 .set-type-pop-divider { height: 1px; background: var(--line); margin: 4px 6px; }
 .set-type-pop-backdrop {
@@ -1009,6 +1014,11 @@ input:focus, select:focus, textarea:focus {
 .set-type-btn.W { color: var(--amber); background: var(--amber-soft); }
 .set-type-btn.D { color: var(--accent); background: var(--accent-soft); }
 .set-type-btn.F { color: var(--red); background: var(--red-soft); }
+.set-type-btn.S { color: #7C3AED; background: rgb(124 58 237 / .13); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .set-type-btn.S { color: #A78BFA; background: rgb(167 139 250 / .18); }
+}
+:root[data-theme="dark"] .set-type-btn.S { color: #A78BFA; background: rgb(167 139 250 / .18); }
 .set-prev {
   font-size: 12px;
   color: var(--quiet);

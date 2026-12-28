@@ -17,8 +17,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 60;
-  const APP_VERSION_NAME = '1.1.58';
+  const APP_VERSION_CODE = 61;
+  const APP_VERSION_NAME = '1.1.59';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -1365,6 +1365,34 @@
     return null;
   }
 
+  // v61: 한 운동 안에서 PR 배지를 붙일 '가장 높은 세트 1개'만 고른다.
+  // 이전 기록보다 무거운 세트가 있으면 그중 최고 무게(동률이면 높은 e1RM, 그다음 먼저 나온 세트),
+  // 무게 PR이 없으면 이전 최고 e1RM + 0.05를 넘는 세트 중 최고 e1RM(동률이면 먼저 나온 세트).
+  // W(워밍업) 세트는 제외하고 S(싱글)는 작업 세트로 포함한다.
+  function pickExercisePrSetIdx(sets, best, requireDone) {
+    if (!sets || !best) return -1;
+    const baseW = Number(best.maxW) || 0;
+    const baseRM = Number(best.max1RM) || 0;
+    if (!(baseW > 0) && !(baseRM > 0)) return -1;
+    let wIdx = -1, wVal = baseW, wRm = 0;
+    let rIdx = -1, rVal = baseRM + 0.05;
+    sets.forEach((s, i) => {
+      if (!s || (requireDone && !s.done)) return;
+      if (s.type === 'W') return;
+      const w = Number(s.w) || 0;
+      const r = Number(s.r) || 0;
+      if (w <= 0 || r <= 0) return;
+      const rm = calc1RM(w, r);
+      if (w > baseW) {
+        if (w > wVal || (w === wVal && rm > wRm)) { wVal = w; wRm = rm; wIdx = i; }
+      }
+      if (rm > baseRM + 0.05) {
+        if (rm > rVal) { rVal = rm; rIdx = i; }
+      }
+    });
+    return wIdx >= 0 ? wIdx : rIdx;
+  }
+
   // v24: best e1RM of an exercise among workouts strictly older than beforeTs
   // (mirrors getExerciseHistory's max1RM used when a workout is finished).
   function getPriorExerciseBest1RM(exId, beforeTs, excludeId) {
@@ -1623,6 +1651,8 @@
       let normalCount = 0;
       let exHasPR = false;
       let bestSession1RM = 0;
+      // v61: 종목 안에서 가장 높은 PR 세트 1개에만 PR 배지 표시
+      const bestPrIdx = (!isTime && !isCardio) ? pickExercisePrSetIdx(item.sets, prBest, true) : -1;
 
       const rows = item.sets.map((s, sIdx) => {
         let label = s.type;
@@ -1632,8 +1662,8 @@
         const prevCell = p
           ? `<button class="set-prev set-prev-btn" data-act="prev" title="이전 기록 입력">${esc(prevTxt)}</button>`
           : `<div class="set-prev">-</div>`;
-        const prInfo = (!isTime && !isCardio) ? evalActiveSetPR(item.id, item.sets, sIdx, prBest) : null;
-        if (prInfo) exHasPR = true;
+        const isPrSet = sIdx === bestPrIdx;
+        if (isPrSet) exHasPR = true;
         if (s.done && s.type !== 'W' && !isTime && !isCardio) {
           const rm = calc1RM(Number(s.w) || 0, Number(s.r) || 0);
           if (rm > bestSession1RM) bestSession1RM = rm;
@@ -1650,7 +1680,7 @@
             <button class="set-rpe-btn ${s.rpe ? 'has-val' : ''}" data-act="rpe" title="RPE 선택">${s.rpe ? esc(s.rpe) : '-'}</button>
             <div class="set-check-wrap">
               <button class="set-check-btn" data-act="done" aria-label="세트 완료">${glyph('check', 'glyph-sm')}</button>
-              ${prInfo ? `<span class="set-pr-dot">PR</span>` : ''}
+              ${isPrSet ? `<span class="set-pr-dot">PR</span>` : ''}
             </div>
           </div>
           ${showInlineRest ? `
@@ -1955,15 +1985,14 @@
           const pop = document.createElement('div');
           pop.id = 'set-type-popover';
           pop.className = 'set-type-popover';
-          const left = Math.min(window.innerWidth - 170, Math.max(10, rect.left));
-          const top = (rect.bottom + 210 > window.innerHeight) ? Math.max(10, rect.top - 190) : (rect.bottom + 6);
+          const left = Math.min(Math.max(10, window.innerWidth - 170), Math.max(10, rect.left));
           pop.style.left = `${left}px`;
-          pop.style.top = `${top}px`;
           const opts = [
             { code: 'N', badge: String(sIdx + 1), label: '일반 세트' },
             { code: 'W', badge: 'W', label: '워밍업' },
             { code: 'D', badge: 'D', label: '드롭 세트' },
             { code: 'F', badge: 'F', label: '실패' },
+            { code: 'S', badge: 'S', label: '싱글' },
           ];
           pop.innerHTML = `
             ${opts.map(o => `
@@ -2005,6 +2034,14 @@
           };
           document.body.appendChild(backdrop);
           document.body.appendChild(pop);
+          // v61: 행이 5개(+삭제)로 늘어나 실제 높이를 재서 위/아래로 배치 — 384px 화면에서도 잘리지 않게
+          const popH = pop.offsetHeight || 250;
+          const edge = 8;
+          let top;
+          if (rect.bottom + 6 + popH <= window.innerHeight - edge) top = rect.bottom + 6;
+          else if (rect.top - 6 - popH >= edge) top = rect.top - 6 - popH;
+          else top = Math.max(edge, window.innerHeight - popH - edge);
+          pop.style.top = `${top}px`;
         };
         const rpeBtn = row.querySelector('[data-act="rpe"]');
         if (rpeBtn) {
@@ -2238,20 +2275,27 @@
     let vol = 0, sets = 0, prs = 0;
     completed.forEach(ex => {
       const prevHist = getExerciseHistory(ex.id);
-      const prevBest1RM = prevHist.reduce((m, h) => Math.max(m, h.max1RM), 0);
-      let curBest = 0, curBestIdx = -1;
-      ex.sets.forEach((s, i) => {
-        sets++;
-        if (s.type !== 'W') {
-          vol += (Number(s.w) || 0) * (Number(s.r) || 0);
-          const rm = calc1RM(s.w, s.r);
-          if (rm > curBest) { curBest = rm; curBestIdx = i; }
-        }
+      // v61: 이전 기록의 최고 무게·최고 e1RM(워밍업 제외)을 모두 비교해 가장 높은 PR 세트 1개만 기록
+      const prevBest = { maxW: 0, max1RM: 0 };
+      prevHist.forEach(h => {
+        (h.sets || []).forEach(s => {
+          if (s.type === 'W') return;
+          const w = Number(s.w) || 0, r = Number(s.r) || 0;
+          if (w <= 0 || r <= 0) return;
+          if (w > prevBest.maxW) prevBest.maxW = w;
+          const rm = calc1RM(w, r);
+          if (rm > prevBest.max1RM) prevBest.max1RM = rm;
+        });
       });
-      if (prevBest1RM > 0 && curBest > prevBest1RM) {
+      ex.sets.forEach(s => {
+        sets++;
+        if (s.type !== 'W') vol += (Number(s.w) || 0) * (Number(s.r) || 0);
+      });
+      const prIdx = pickExercisePrSetIdx(ex.sets, prevBest, false);
+      if (prIdx >= 0) {
         prs++;
         // v24: remember which set broke the record so the history detail can badge it
-        if (curBestIdx >= 0) ex.sets[curBestIdx].isPr = true;
+        ex.sets[prIdx].isPr = true;
       }
     });
 
@@ -2522,7 +2566,7 @@
           <span style="color:var(--quiet);">최고 ${fmtNum(h.maxW)}${settings.unit} · 1RM ${fmtNum(h.max1RM)}</span>
         </div>
         <div style="font-size:12.5px;color:var(--quiet);line-height:1.5;">
-          ${h.sets.map((s, idx) => `${s.type === 'W' ? 'W' : idx + 1}: ${s.w || 0}×${s.r || 0}`).join('  ·  ')}
+          ${h.sets.map((s, idx) => `${s.type === 'W' ? 'W' : (s.type === 'D' ? 'D' : (s.type === 'F' ? 'F' : (s.type === 'S' ? 'S' : idx + 1)))}: ${s.w || 0}×${s.r || 0}`).join('  ·  ')}
         </div>
       </div>
     `).join('');
@@ -2680,7 +2724,7 @@
         const isPr = i === prIdx;
         return `
         <div class="hdet-set ${isPr ? 'is-pr' : ''}">
-          <span class="hdet-set-label">${s.type === 'W' ? '웜업' : (s.type === 'D' ? '드롭' : (s.type === 'F' ? '실패' : (i + 1) + '세트'))}</span>
+          <span class="hdet-set-label">${s.type === 'W' ? '웜업' : (s.type === 'D' ? '드롭' : (s.type === 'F' ? '실패' : (s.type === 'S' ? '싱글' : (i + 1) + '세트')))}</span>
           <span class="hdet-set-right">
             ${isPr ? `<span class="hdet-pr-pill">🏆 PR</span>` : ''}
             <strong>${s.w || 0}${settings.unit} × ${s.r || 0}회</strong>
@@ -3810,7 +3854,7 @@
           g.exercises.push(obj);
         }
         const rawSet = iSet >= 0 ? String(cols[iSet] || '').trim().toUpperCase() : '';
-        const setType = (rawSet === 'W' || rawSet === 'D' || rawSet === 'F') ? rawSet : 'N';
+        const setType = (rawSet === 'W' || rawSet === 'D' || rawSet === 'F' || rawSet === 'S') ? rawSet : 'N';
         g.map.get(exId).sets.push({
           type: setType,
           w: iW >= 0 ? String(cols[iW] || '0').trim() : '0',
