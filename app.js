@@ -16,8 +16,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 58;
-  const APP_VERSION_NAME = '1.1.56';
+  const APP_VERSION_CODE = 59;
+  const APP_VERSION_NAME = '1.1.57';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -4088,7 +4088,7 @@
             <span class="rec-toggle-title">${recToggleTitle}</span>
             <span class="rec-toggle-sub">${recToggleSub}</span>
           </span>
-          <span class="rec-toggle-arrow" aria-hidden="true">${recExpanded ? '▴' : '▾'}</span>
+          <span class="rec-toggle-arrow" aria-hidden="true"><svg class="rec-toggle-tri" viewBox="0 0 24 24" aria-hidden="true"><polygon points="5,7 19,7 12,18"/></svg></span>
         </button>
         <div class="rec-collapse-body" id="rec-collapse-body"${recExpanded ? '' : ' hidden'}>
           <div class="rec-grid">${recCards}</div>
@@ -8942,9 +8942,7 @@
           recExpanded = !recExpanded;
           recBody.hidden = !recExpanded;
           const titleEl = recToggleBtn.querySelector('.rec-toggle-title');
-          const arrowEl = recToggleBtn.querySelector('.rec-toggle-arrow');
           if (titleEl) titleEl.textContent = recExpanded ? '추천 루틴 프로그램 닫기' : '추천 루틴 프로그램 보기';
-          if (arrowEl) arrowEl.textContent = recExpanded ? '▴' : '▾';
           recToggleBtn.setAttribute('aria-expanded', recExpanded ? 'true' : 'false');
         };
       }

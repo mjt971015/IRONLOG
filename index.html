@@ -490,7 +490,7 @@ input:focus, select:focus, textarea:focus {
   font-weight: 800;
   letter-spacing: -0.01em;
   line-height: 1.3;
-  color: var(--text);
+  color: var(--accent);
 }
 .rec-toggle-sub {
   font-size: 11.5px;
@@ -499,18 +499,24 @@ input:focus, select:focus, textarea:focus {
   color: var(--quiet);
 }
 .rec-toggle-arrow {
-  width: 30px;
-  height: 30px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
-  background: var(--fill);
-  color: var(--text);
-  display: inline-flex;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
-  line-height: 1;
   flex-shrink: 0;
 }
+.rec-toggle-tri {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+  display: block;
+  transition: transform 180ms ease;
+}
+.more-link[aria-expanded="true"] .rec-toggle-tri { transform: rotate(180deg); }
 .rec-collapse-body { margin-top: 10px; }
 .rec-collapse-body[hidden] { display: none; }
 .rec-collapse-body:not([hidden]) { animation: recReveal .2s ease-out; }

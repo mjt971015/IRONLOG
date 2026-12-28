@@ -1,6 +1,6 @@
 {
-  "versionCode": 58,
-  "versionName": "1.1.56",
+  "versionCode": 59,
+  "versionName": "1.1.57",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "운동 시작 '추천 루틴 프로그램 보기' 버튼을 안내형 카드 행(스타일 C)으로 변경"
+  "notes": "운동 시작 '추천 루틴 프로그램 보기' 버튼을 파란색 제목 + 38px 파란 원형 세모(예시 1)로 변경"
 }
