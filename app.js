@@ -17,8 +17,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 63;
-  const APP_VERSION_NAME = '1.1.61';
+  const APP_VERSION_CODE = 64;
+  const APP_VERSION_NAME = '1.1.62';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -60,7 +60,7 @@
   let settings = {
     unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true,
     soundOn: true, alertVolume: 50, vibrateOnSet: false, cycleEnabled: false,
-    coachOn: true, coachVoice: 'f', coachRest10: true, coachFormFirst: true, coachCount: true, coachTempoMap: {},
+    coachOn: true, coachVoice: 'f', coachRest10: true, coachFormFirst: true, coachCount: true, coachTempoMap: {}, coachRepsMap: {},
     keepAwake: true, exRestMap: {}, exSort: 'auto',
     geminiKey: '', geminiModel: 'gemini-3.5-flash-lite',
     dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
@@ -379,18 +379,24 @@
   }
   window.playWorkoutCompleteSound = playWorkoutCompleteSound;
 
-  // ---- v63: AI PT쌤 음성 코칭 — 고정 멘트·자세 큐·숫자 카운팅 MP3 + 무게·횟수 TTS ----
+  // ---- v63/v64: AI PT쌤 음성 코칭 — 고정 멘트·자세 큐·숫자 카운팅 MP3 + 무게·횟수 TTS ----
   // 핵심 인기 종목 22종은 AI 음성 MP3(form_<id>.mp3) 내장, 나머지 290종 전체는 정확한 voiceCue를 TTS로 읽는다.
+  // v64: 단일 오디오 채널(어떤 경우에도 동시 2개 재생 금지) + 연속 핸즈프리 코칭
+  //      (카운팅 끝 → 세트 자동 완료 체크 → "${restSec}초 휴식하세요." → 10초 전 안내 → 휴식 끝 → 다음 세트 자동 진행)
   const COACH_CORE_FORM_IDS = ['ch_01','ch_02','ch_04','ch_14','bk_01','bk_05','bk_14','bk_20','bk_52','sh_01','sh_03','sh_11','sh_36','lg_01','lg_10','lg_11','lg_20','lg_22','lg_26','bi_01','bi_03','tr_01'];
   const COACH_NUM_WORDS = ['','하나','둘','셋','넷','다섯','여섯','일곱','여덟','아홉','열','열한','열둘','열셋','열넷','열다섯','열여섯','열일곱','열여덟','열아홉','스물','스물한','스물둘','스물셋','스물넷','스물다섯','스물여섯','스물일곱','스물여덟','스물아홉','서른'];
-  let coachState = null; // { exIdx, exId, tempoSec, phase, currentRep, targetReps }
+  const COACH_TTS_TIMEOUT_MS = 12000; // v64: 네이티브 TTS 완료 콜백 안전 타임아웃(최대 12초)
+  let coachState = null; // { exIdx, exId, tempoSec, phase, currentRep, targetReps, setIdx, setNo, restEndAt, noCount }
   let coachRunId = 0;
   let coachTimers = [];
   let coachAudioEl = null;
   let coachClipCancel = null;
   let coachSingleAudio = null;
   let guidePreviewState = null;
-  let coachKoVoice = null;
+  let coachAwaitCancel = null;   // v64: 현재 await 중인 출력(클립·TTS·대기·휴식)을 즉시 취소(false)하는 함수
+  let coachTtsPending = null;    // v64: 네이티브 TTS 완료 콜백 대기 { utteranceId, fin }
+  let coachRestWake = null;      // v64: 휴식 종료 대기 { rs, fin }
+  let coachInterruptSeq = 0;     // v64: 수동 완료(✓)로 현재 카운팅을 끊을 때마다 증가
 
   function coachVoiceKey() { return settings.coachVoice === 'm' ? 'm' : 'f'; }
   function coachUrl(file) { return `audio/coach/${coachVoiceKey()}/${file}`; }
@@ -435,10 +441,73 @@
     return Math.round(Math.min(5, Math.max(1, v)) * 10) / 10;
   }
 
+  // v64: 종목별 카운팅 횟수 — 기본은 해당 세트 목표 횟수(없거나 0이면 10), ±로 조절한 값은 settings.coachRepsMap[exId]에 저장·유지
+  function coachRepsFor(meta, set) {
+    const map = settings.coachRepsMap && typeof settings.coachRepsMap === 'object' ? settings.coachRepsMap : null;
+    const saved = map && meta ? Number(map[meta.id]) : NaN;
+    if (Number.isFinite(saved) && saved >= 1) return Math.min(30, Math.max(1, Math.round(saved)));
+    let r = Math.round(parseFloat(set && set.r));
+    if (!Number.isFinite(r) || r <= 0) r = 10;
+    return Math.min(30, Math.max(1, r));
+  }
+  function coachRepsLabel(st) {
+    const t = st && Number(st.targetReps);
+    return (Number.isFinite(t) && t > 0 ? Math.round(t) : 10) + '회';
+  }
+  function coachPhaseLabel(st) {
+    if (!st) return '';
+    if (st.phase === 'count') return st.noCount ? '세트 진행 중' : `${st.currentRep || 1}회 차 카운팅`;
+    if (st.phase === 'form') return '자세 안내';
+    if (st.phase === 'intro') return '세트 안내';
+    if (st.phase === 'resting') {
+      let endAt = st.restEndAt || 0;
+      if (restState && restState.exIdx === st.exIdx && restState.setIdx === st.setIdx) endAt = restState.endAt;
+      const left = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+      return `휴식 중 ${fmtDuration(left)}`;
+    }
+    if (st.phase === 'done') return '마무리';
+    return '준비 · 시작';
+  }
+  function refreshCoachBar() {
+    if (!loggerOpen || !coachState) return;
+    const bar = document.querySelector(`[data-coach-bar="${coachState.exIdx}"]`);
+    if (!bar) return;
+    const sub = bar.querySelector('.coach-bar-sub');
+    if (sub) sub.textContent = coachPhaseLabel(coachState);
+    const tv = bar.querySelector('[data-coach-tempo-val]');
+    if (tv) tv.textContent = Number(coachState.tempoSec).toFixed(1) + '초/회';
+    const rv = bar.querySelector('[data-coach-reps-val]');
+    if (rv) rv.textContent = coachRepsLabel(coachState);
+  }
+
+  function coachStopAudioEl(el) {
+    if (!el) return;
+    try { el.onended = null; el.onerror = null; el.pause(); } catch {}
+    try { el.currentTime = 0; } catch {}
+  }
+
+  // v64: 단발 안내(rest_10s 등)·TTS만 정지 (재생 중인 코칭 클립은 그대로)
+  function stopCoachSingleAndTts() {
+    if (coachSingleAudio) { const a = coachSingleAudio; coachSingleAudio = null; coachStopAudioEl(a); }
+    if (coachTtsPending) releaseCoachTtsPending(false);
+    try { if (window.IronlogNative && typeof window.IronlogNative.stopSpeak === 'function') window.IronlogNative.stopSpeak(); } catch {}
+    try { if (window.speechSynthesis && typeof window.speechSynthesis.cancel === 'function') window.speechSynthesis.cancel(); } catch {}
+  }
+
+  // v64: 재생 중인 코칭 클립 + TTS 정지 (단발 안내는 그대로)
+  function stopCoachClipAndTts() {
+    if (coachClipCancel) { const c = coachClipCancel; coachClipCancel = null; try { c(); } catch {} }
+    if (coachAudioEl) { const a = coachAudioEl; coachAudioEl = null; coachStopAudioEl(a); }
+    if (coachTtsPending) releaseCoachTtsPending(false);
+    try { if (window.IronlogNative && typeof window.IronlogNative.stopSpeak === 'function') window.IronlogNative.stopSpeak(); } catch {}
+    try { if (window.speechSynthesis && typeof window.speechSynthesis.cancel === 'function') window.speechSynthesis.cancel(); } catch {}
+  }
+
   function playCoachClip(file, token) {
     return new Promise((resolve) => {
+      // v64: 단일 오디오 채널 — 새 클립을 틀기 전에 단발 안내와 기존 TTS를 반드시 끊는다
+      stopCoachSingleAndTts();
       try {
-        coachAudioEl = null;
         const a = new Audio(coachUrl(file));
         a.preload = 'auto';
         a.volume = coachAudioVolume();
@@ -449,10 +518,12 @@
           a.onended = null; a.onerror = null;
           if (coachAudioEl === a) coachAudioEl = null;
           if (coachClipCancel === cancel) coachClipCancel = null;
+          if (coachAwaitCancel === cancel) coachAwaitCancel = null;
           resolve(!!ok && coachRunId === token);
         };
         const cancel = () => { try { a.pause(); } catch {} finish(false); };
         coachClipCancel = cancel;
+        coachAwaitCancel = cancel;
         a.onended = () => finish(true);
         a.onerror = () => finish(false);
         const p = a.play();
@@ -461,27 +532,69 @@
     });
   }
 
-  function pickCoachKoreanVoice() {
+  // 웹 speechSynthesis 폴백: 한국어 음성 중 선택한 목소리(f/m)에 맞는 것을 고르고, 없으면 pitch로 보조 구분
+  function pickCoachKoreanVoice(key) {
     try {
-      if (coachKoVoice) return coachKoVoice;
       const synth = window.speechSynthesis;
       if (!synth || typeof synth.getVoices !== 'function') return null;
-      const list = synth.getVoices() || [];
-      const ko = list.find(v => v && v.lang && v.lang.toLowerCase().replace('_', '-').startsWith('ko-kr')) || list.find(v => v && v.lang && v.lang.toLowerCase().startsWith('ko'));
-      if (ko) coachKoVoice = ko;
-      return ko || null;
+      const list = (synth.getVoices() || []).filter(v => v && v.lang && v.lang.toLowerCase().replace('_', '-').startsWith('ko'));
+      if (!list.length) return null;
+      const koKr = list.filter(v => v.lang.toLowerCase().replace('_', '-').startsWith('ko-kr'));
+      const pool = koKr.length ? koKr : list;
+      const femaleRe = /(female|woman|girl|여성|여자|heami|sunhi|jiwon|seoyeon|yuna)/i;
+      const maleRe = /(^|[^a-z])(male|man|boy)([^a-z]|$)|남성|남자|injoon|gook|hyunsu|minsu/i;
+      const nm = v => String(v.name || '');
+      const isFemale = v => femaleRe.test(nm(v));
+      const isMale = v => maleRe.test(nm(v)) && !femaleRe.test(nm(v));
+      const match = pool.find(v => key === 'm' ? isMale(v) : isFemale(v));
+      if (match) return match;
+      if (key === 'm') return pool.length > 1 ? pool[pool.length - 1] : pool[0];
+      return pool[0];
     } catch { return null; }
   }
+
+  // v64: Android 네이티브 TTS 완료 콜백 (MainActivity.kt → window.__ironlogCoachTtsDone(utteranceId))
+  function releaseCoachTtsPending(ok) {
+    const p = coachTtsPending;
+    if (!p) return;
+    coachTtsPending = null;
+    try { p.fin(!!ok); } catch {}
+  }
+  function onCoachTtsDone(utteranceId) {
+    const p = coachTtsPending;
+    if (!p) return;
+    if (utteranceId && p.utteranceId && utteranceId !== p.utteranceId) return;
+    releaseCoachTtsPending(true);
+  }
+  window.__ironlogCoachTtsDone = onCoachTtsDone;
 
   function speakCoachText(text, token) {
     return new Promise((resolve) => {
       const msg = String(text == null ? '' : text).trim();
       if (!msg || coachRunId !== token) { resolve(coachRunId === token); return; }
-      const N = window.IronlogNative;
-      if (N && isNativeShell() && typeof N.speakKorean === 'function') {
-        try { N.speakKorean(msg); } catch {}
-        const ms = Math.max(900, Math.min(9000, msg.length * 155 + 500));
-        coachTimers.push(setTimeout(() => resolve(coachRunId === token), ms));
+      let done = false;
+      let timer = null;
+      const cancel = () => fin(false);
+      const fin = (ok) => {
+        if (done) return; done = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+        if (coachAwaitCancel === cancel) coachAwaitCancel = null;
+        if (coachTtsPending && coachTtsPending.fin === fin) coachTtsPending = null;
+        resolve(!!ok && coachRunId === token);
+      };
+      coachAwaitCancel = cancel;
+      const voiceKey = coachVoiceKey();
+      const N = coachNativeBridge();
+      if (N && typeof N.speakKorean === 'function') {
+        // v64: 선택한 목소리(f/m)를 넘기고, 글자수 추정이 아니라 실제 TTS 발화 완료 콜백을 기다린다 (안전 타임아웃 12초)
+        let uid = '';
+        try {
+          try { uid = String(N.speakKorean(msg, voiceKey) || ''); }
+          catch { uid = String(N.speakKorean(msg) || ''); }
+        } catch { uid = ''; }
+        coachTtsPending = { utteranceId: uid, fin };
+        timer = setTimeout(() => fin(true), COACH_TTS_TIMEOUT_MS);
+        coachTimers.push(timer);
         return;
       }
       const synth = window.speechSynthesis;
@@ -491,40 +604,71 @@
           const u = new window.SpeechSynthesisUtterance(msg);
           u.lang = 'ko-KR';
           u.rate = 1.05;
-          u.pitch = 1.0;
-          const ko = pickCoachKoreanVoice();
-          if (ko) u.voice = ko;
-          let done = false;
-          const fin = () => { if (done) return; done = true; resolve(coachRunId === token); };
-          u.onend = fin;
-          u.onerror = fin;
+          u.pitch = voiceKey === 'm' ? 0.86 : 1.06;
+          const ko = pickCoachKoreanVoice(voiceKey);
+          if (ko) { try { u.voice = ko; } catch {} }
+          u.onend = () => fin(true);
+          u.onerror = () => fin(true);
           synth.speak(u);
-          coachTimers.push(setTimeout(fin, Math.max(1500, msg.length * 170 + 900)));
+          timer = setTimeout(() => fin(true), COACH_TTS_TIMEOUT_MS);
+          coachTimers.push(timer);
           return;
         } catch {}
       }
-      coachTimers.push(setTimeout(() => resolve(coachRunId === token), Math.max(900, msg.length * 150 + 400)));
+      timer = setTimeout(() => fin(true), Math.max(900, msg.length * 150 + 400));
+      coachTimers.push(timer);
     });
   }
 
   function coachSleep(ms, token) {
     return new Promise((resolve) => {
-      coachTimers.push(setTimeout(() => resolve(coachRunId === token), Math.max(0, ms)));
+      let done = false;
+      const cancel = () => fin(false);
+      const fin = (ok) => {
+        if (done) return; done = true;
+        if (coachAwaitCancel === cancel) coachAwaitCancel = null;
+        resolve(!!ok && coachRunId === token);
+      };
+      const t = setTimeout(() => fin(true), Math.max(0, ms));
+      coachTimers.push(t);
+      coachAwaitCancel = cancel;
     });
   }
 
+  // v64: 휴식 타이머가 끝날 때까지 대기 (stop/cancel 시 false로 즉시 깨어남)
+  function coachWaitRest(rs, token) {
+    return new Promise((resolve) => {
+      if (!rs || restState !== rs || coachRunId !== token) { resolve(false); return; }
+      let done = false;
+      const cancel = () => fin(false);
+      const fin = (ok) => {
+        if (done) return; done = true;
+        if (coachAwaitCancel === cancel) coachAwaitCancel = null;
+        if (coachRestWake && coachRestWake.fin === fin) coachRestWake = null;
+        resolve(!!ok && coachRunId === token);
+      };
+      coachAwaitCancel = cancel;
+      coachRestWake = { rs, fin };
+    });
+  }
+  function coachWakeRest(ok, rs) {
+    const w = coachRestWake;
+    if (!w) return;
+    if (rs && w.rs !== rs) return;
+    try { w.fin(ok !== false); } catch {}
+  }
+
   function stopCoachAudioOnly() {
+    // v64: 모든 코칭 출력을 한 번에 정지 (단발·클립·TTS·대기 타이머·휴식 대기) — 항상 동시 활성 오디오 ≤ 1 보장
+    if (guidePreviewState) guidePreviewState.cancelled = true;
+    if (coachAwaitCancel) { const c = coachAwaitCancel; coachAwaitCancel = null; try { c(); } catch {} }
     coachTimers.forEach(t => clearTimeout(t));
     coachTimers = [];
     if (coachClipCancel) { const c = coachClipCancel; coachClipCancel = null; try { c(); } catch {} }
-    if (coachAudioEl) {
-      const a = coachAudioEl; coachAudioEl = null;
-      try { a.onended = null; a.onerror = null; a.pause(); a.currentTime = 0; } catch {}
-    }
-    if (coachSingleAudio) {
-      const a = coachSingleAudio; coachSingleAudio = null;
-      try { a.onended = null; a.onerror = null; a.pause(); a.currentTime = 0; } catch {}
-    }
+    if (coachAudioEl) { const a = coachAudioEl; coachAudioEl = null; coachStopAudioEl(a); }
+    if (coachSingleAudio) { const a = coachSingleAudio; coachSingleAudio = null; coachStopAudioEl(a); }
+    if (coachTtsPending) releaseCoachTtsPending(false);
+    coachWakeRest(false);
     try { if (window.IronlogNative && typeof window.IronlogNative.stopSpeak === 'function') window.IronlogNative.stopSpeak(); } catch {}
     try { if (window.speechSynthesis && typeof window.speechSynthesis.cancel === 'function') window.speechSynthesis.cancel(); } catch {}
   }
@@ -532,16 +676,22 @@
   function stopCoach(silent) {
     coachRunId++;
     coachState = null;
+    if (guidePreviewState) {
+      const g = guidePreviewState;
+      guidePreviewState = null;
+      updateGuidePreviewButtons(g.exId, false);
+    }
     stopCoachAudioOnly();
     coachEndFocus();
     if (loggerOpen && !silent) renderLogger();
   }
 
-  // 단발 재생: 휴식 10초 전 안내, 설정 미리 듣기 등
+  // 단발 재생: 휴식 10초 전 안내, 설정 미리 듣기 등 — v64: 항상 단일 채널(다른 코칭 출력은 먼저 정지)
   function playCoachSingle(file, opts) {
     const o = opts || {};
     try {
-      if (coachSingleAudio) { try { coachSingleAudio.pause(); } catch {} coachSingleAudio = null; }
+      if (coachSingleAudio) { const prev = coachSingleAudio; coachSingleAudio = null; coachStopAudioEl(prev); }
+      stopCoachClipAndTts();
       const a = new Audio(coachUrl(file));
       a.preload = 'auto';
       a.volume = coachAudioVolume();
@@ -549,6 +699,7 @@
       let done = false;
       const fin = () => {
         if (done) return; done = true;
+        a.onended = null; a.onerror = null;
         if (coachSingleAudio === a) coachSingleAudio = null;
         if (o.focus !== false) coachEndFocus();
         if (typeof o.onEnd === 'function') { try { o.onEnd(); } catch {} }
@@ -562,11 +713,23 @@
     } catch { return null; }
   }
 
-  function pickCoachTargetSet(item) {
-    const sets = item.sets || [];
-    let idx = sets.findIndex(s => !s.done);
-    if (idx < 0) idx = Math.max(0, sets.length - 1);
-    return { idx, set: sets[idx] || null };
+  function coachPickIncompleteSet(item) {
+    const sets = (item && item.sets) || [];
+    for (let i = 0; i < sets.length; i++) {
+      if (!sets[i].done) return { setIdx: i, set: sets[i] };
+    }
+    return null;
+  }
+
+  function coachFindNextExerciseIdx(currentIdx) {
+    const exs = (activeWorkout && activeWorkout.exercises) || [];
+    for (let i = currentIdx + 1; i < exs.length; i++) {
+      if (exs[i] && (exs[i].sets || []).some(s => !s.done)) return i;
+    }
+    for (let i = 0; i < currentIdx; i++) {
+      if (exs[i] && (exs[i].sets || []).some(s => !s.done)) return i;
+    }
+    return -1;
   }
 
   function coachSetIntroLine(item, setIdx, set, meta) {
@@ -582,85 +745,244 @@
     return { line, setNo, isFirst: doneBefore === 0, isTime };
   }
 
+  // v64: 코칭 모드(스피커 ON) — 사용자가 ■ 정지/스피커 버튼을 다시 누를 때까지 연속으로 유지된다
   async function startCoach(exIdx) {
     if (!activeWorkout) return;
     const item = activeWorkout.exercises[exIdx];
     if (!item) return;
-    const meta = getEx(item.id) || { id: item.id, ko: item.id, part: 'other', mode: 'wr' };
-    stopCoachAudioOnly();
+    stopCoach(true);
     const token = ++coachRunId;
-    const tempo = coachEffectiveTempo(meta);
-    coachState = { exIdx, exId: item.id, tempoSec: tempo, phase: 'form', currentRep: 0, targetReps: 0 };
+    const meta = getEx(item.id) || { id: item.id, ko: item.id, part: 'other', mode: 'wr' };
+    coachState = {
+      exIdx, exId: item.id, tempoSec: coachEffectiveTempo(meta), phase: 'form',
+      currentRep: 0, targetReps: 0, setIdx: null, setNo: 0, restEndAt: 0, noCount: false,
+    };
     coachBeginFocus();
     renderLogger();
+    await runCoachSession(token, exIdx);
+  }
 
-    const { idx: setIdx, set } = pickCoachTargetSet(item);
-    const info = coachSetIntroLine(item, setIdx, set, meta);
+  async function runCoachSession(token, startExIdx) {
+    let exIdx = startExIdx;
+    while (coachRunId === token) {
+      if (!activeWorkout || !activeWorkout.exercises[exIdx]) return;
+      const item = activeWorkout.exercises[exIdx];
+      const meta = getEx(item.id) || { id: item.id, ko: item.id, part: 'other', mode: 'wr' };
+      coachState.exIdx = exIdx;
+      coachState.exId = item.id;
+      coachState.tempoSec = coachEffectiveTempo(meta);
+      coachState.noCount = false;
+
+      const tgt = coachPickIncompleteSet(item);
+      if (!tgt) {
+        // 현재 종목의 모든 세트 완료 → 다음 미완료 종목이 있으면 안내 후 이동, 없으면 운동 종료
+        const nextEx = coachFindNextExerciseIdx(exIdx);
+        if (nextEx < 0) { await coachFinishSession(token); return; }
+        exIdx = nextEx;
+        const nextItem = activeWorkout.exercises[exIdx];
+        const nextMeta = getEx(nextItem.id) || { id: nextItem.id, ko: nextItem.id, part: 'other', mode: 'wr' };
+        coachState.exIdx = exIdx;
+        coachState.exId = nextItem.id;
+        coachState.tempoSec = coachEffectiveTempo(nextMeta);
+        coachState.phase = 'intro';
+        coachState.setIdx = null;
+        coachState.setNo = 0;
+        coachState.currentRep = 0;
+        coachState.targetReps = 0;
+        renderLogger();
+        await speakCoachText('다음 운동으로 넘어갑니다.', token);
+        if (coachRunId !== token) return;
+        continue;
+      }
+
+      const res = await coachRunOneSet(token, exIdx, tgt.setIdx, tgt.set, meta, item);
+      if (res === 'stop') return;
+      // 'rested' → 휴식 종료 후 같은 종목의 다음 미완료 세트(또는 종목 완료 처리)를 다시 스캔
+    }
+  }
+
+  async function coachFinishSession(token) {
+    coachState.phase = 'done';
+    coachState.noCount = true;
+    coachState.currentRep = 0;
+    coachState.setIdx = null;
+    coachState.restEndAt = Date.now();
+    refreshCoachBar();
+    await speakCoachText('오늘 운동을 모두 마쳤습니다. 수고하셨습니다!', token);
+    if (coachRunId !== token) return;
+    stopCoach();
+  }
+
+  // 한 세트 진행: 자세/세트 안내 → 준비, 시작! → 카운팅 → 자동 완료 체크 → 휴식 → 복귀
+  async function coachRunOneSet(token, exIdx, setIdx, set, meta, item) {
+    if (!item) return 'stop';
     const guide = coachGuide(item.id);
+    const info = coachSetIntroLine(item, setIdx, set, meta);
+    const interrupt0 = coachInterruptSeq;
+    const stepState = () => {
+      if (coachRunId !== token) return 'stop';
+      if (coachInterruptSeq !== interrupt0) return 'interrupted';
+      return 'ok';
+    };
+
+    coachState.setIdx = setIdx;
+    coachState.setNo = info.setNo;
+    coachState.currentRep = 0;
+    coachState.targetReps = coachRepsFor(meta, set);
+    coachState.noCount = !!(info.isTime || settings.coachCount === false);
     coachState.phase = 'form';
+    if (loggerOpen) renderLogger(); else refreshCoachBar();
 
     // 1) 자세 안내: 첫 세트 + 토글 ON (핵심 종목은 AI MP3, 나머지는 정확한 voiceCue를 TTS로)
     if (info.isFirst && settings.coachFormFirst !== false && guide) {
       let ok = false;
       if (COACH_CORE_FORM_IDS.includes(item.id)) {
         ok = await playCoachClip(`form_${item.id}.mp3`, token);
-        if (coachRunId !== token) return;
+        const st = stepState();
+        if (st === 'interrupted') return await coachHandleManualDone(token, exIdx, setIdx, meta);
+        if (st !== 'ok') return 'stop';
       }
       if (!ok) {
-        ok = await speakCoachText(guide.voiceCue, token);
-        if (!ok || coachRunId !== token) return;
-        ok = await coachSleep(180, token);
-        if (!ok || coachRunId !== token) return;
+        await speakCoachText(guide.voiceCue, token);
+        let st = stepState();
+        if (st === 'interrupted') return await coachHandleManualDone(token, exIdx, setIdx, meta);
+        if (st !== 'ok') return 'stop';
+        await coachSleep(180, token);
+        st = stepState();
+        if (st === 'interrupted') return await coachHandleManualDone(token, exIdx, setIdx, meta);
+        if (st !== 'ok') return 'stop';
       }
     } else if (!info.isFirst) {
-      // 2세트부터: 무게·횟수 안내는 폰 TTS로 짧게
+      // 2세트부터: 자세 생략, 무게·횟수 안내는 폰 TTS로 짧게
       coachState.phase = 'intro';
-      const ok = await speakCoachText(info.line, token);
-      if (!ok || coachRunId !== token) return;
-      if (!(await coachSleep(150, token))) return;
+      refreshCoachBar();
+      await speakCoachText(info.line, token);
+      let st = stepState();
+      if (st === 'interrupted') return await coachHandleManualDone(token, exIdx, setIdx, meta);
+      if (st !== 'ok') return 'stop';
+      await coachSleep(150, token);
+      st = stepState();
+      if (st === 'interrupted') return await coachHandleManualDone(token, exIdx, setIdx, meta);
+      if (st !== 'ok') return 'stop';
     }
 
     // 2) "준비, 시작!"
     coachState.phase = 'start';
+    refreshCoachBar();
     const startOk = await playCoachClip('set_start.mp3', token);
-    if (coachRunId !== token) return;
+    let st = stepState();
+    if (st === 'interrupted') return await coachHandleManualDone(token, exIdx, setIdx, meta);
+    if (st !== 'ok') return 'stop';
     if (!startOk) {
-      const ok = await speakCoachText('준비, 시작!', token);
-      if (!ok || coachRunId !== token) return;
+      await speakCoachText('준비, 시작!', token);
+      st = stepState();
+      if (st === 'interrupted') return await coachHandleManualDone(token, exIdx, setIdx, meta);
+      if (st !== 'ok') return 'stop';
     }
 
-    // 3) "하나, 둘, 셋…" — 목표 횟수만큼 운동별 템포로 카운팅
-    if (!info.isTime && settings.coachCount !== false) {
-      let target = Math.round(parseFloat(set && set.r));
-      if (!Number.isFinite(target) || target <= 0) target = 10;
-      const countMax = Math.min(30, Math.max(1, target));
+    // 3) 카운팅: "하나, 둘, 셋…" — 목표 횟수(코치 바 −/＋로 조절 가능)만큼 운동별 템포로 세고, 끝나면 자동 완료
+    if (coachState.noCount) {
       coachState.phase = 'count';
-      coachState.targetReps = countMax;
-      for (let n = 1; n <= countMax; n++) {
-        if (coachRunId !== token) return;
-        coachState.currentRep = n;
-        const t0 = Date.now();
-        const played = await playCoachClip(`n${n}.mp3`, token);
-        if (coachRunId !== token) return;
-        if (!played) {
-          const ok = await speakCoachText(COACH_NUM_WORDS[n] || String(n), token);
-          if (!ok || coachRunId !== token) return;
-        }
-        if (n < countMax) {
-          const remain = Math.max(120, coachState.tempoSec * 1000 - (Date.now() - t0));
-          if (!(await coachSleep(remain, token))) return;
-        }
+      coachState.currentRep = 0;
+      refreshCoachBar();
+      while (coachRunId === token && coachInterruptSeq === interrupt0) {
+        await coachSleep(60000, token);
+      }
+      const wst = stepState();
+      if (wst === 'interrupted') return await coachHandleManualDone(token, exIdx, setIdx, meta);
+      return 'stop';
+    }
+    coachState.phase = 'count';
+    coachState.currentRep = 0;
+    refreshCoachBar();
+    for (let n = 1; n <= 30; n++) {
+      st = stepState();
+      if (st === 'interrupted') return await coachHandleManualDone(token, exIdx, setIdx, meta);
+      if (st !== 'ok') return 'stop';
+      if ((coachState.targetReps || 0) < n) break;
+      coachState.currentRep = n;
+      refreshCoachBar();
+      const t0 = Date.now();
+      const played = await playCoachClip(`n${n}.mp3`, token);
+      st = stepState();
+      if (st === 'interrupted') return await coachHandleManualDone(token, exIdx, setIdx, meta);
+      if (st !== 'ok') return 'stop';
+      if (!played) {
+        await speakCoachText(COACH_NUM_WORDS[n] || String(n), token);
+        st = stepState();
+        if (st === 'interrupted') return await coachHandleManualDone(token, exIdx, setIdx, meta);
+        if (st !== 'ok') return 'stop';
+      }
+      if (n < (coachState.targetReps || 0)) {
+        const remain = Math.max(120, coachState.tempoSec * 1000 - (Date.now() - t0));
+        await coachSleep(remain, token);
+        st = stepState();
+        if (st === 'interrupted') return await coachHandleManualDone(token, exIdx, setIdx, meta);
+        if (st !== 'ok') return 'stop';
       }
     }
 
-    // 4) 마무리 멘트 후 종료
-    if (coachRunId !== token) return;
-    coachState.phase = 'done';
-    await playCoachClip('set_done.mp3', token);
-    if (coachRunId !== token) return;
-    coachState = null;
-    coachEndFocus();
-    if (loggerOpen) renderLogger();
+    // 4) 자동 완료 체크 → 휴식 타이머 시작 → "${restSec}초 휴식하세요."
+    return await coachAutoCompleteAndRest(token, exIdx, setIdx, meta, item);
+  }
+
+  // v64: 카운팅 완료 → 기존 완료 체크(✓)와 동일하게 자동 완료 처리 + 휴식 타이머 시작
+  async function coachAutoCompleteAndRest(token, exIdx, setIdx, meta, item) {
+    const s = item && item.sets ? item.sets[setIdx] : null;
+    if (s && !s.done) {
+      s.done = true;
+      delete s.autoW;
+      delete s.autoR;
+      applyIncFromCompletedSet(item, setIdx);
+      applyRepFromCompletedSet(item, setIdx);
+      saveActive();
+      let prRes = null;
+      if (meta.mode !== 'time' && meta.mode !== 'cardio') {
+        prRes = evalActiveSetPR(item.id, item.sets, setIdx, getExercisePRBest(item.id));
+        if (prRes) showToast(`🏆 ${prRes.kind}! 예상 1RM ${prRes.e1rm.toFixed(1)}${settings.unit}`);
+      }
+      playSound(prRes ? 'pr' : 'check');
+      if (settings.vibrateOnSet) {
+        try { if (navigator.vibrate) navigator.vibrate(25); } catch {}
+      }
+    }
+    saveActive();
+    const restSec = getExRestSec(item.id);
+    startRestTimer(restSec, meta.ko, exIdx, setIdx);
+    syncActiveNotification();
+    return await coachEnterRest(token, exIdx, setIdx, restSec);
+  }
+
+  // v64: 사용자가 코칭 중 수동으로 완료(✓)를 누른 경우 — 코칭 모드는 유지하고 즉시 휴식(resting) 단계로 전환
+  async function coachHandleManualDone(token, exIdx, setIdx, meta) {
+    const item = activeWorkout && activeWorkout.exercises[exIdx];
+    if (!item) return 'stop';
+    const restSec = getExRestSec(item.id);
+    if (!restState || restState.exIdx !== exIdx || restState.setIdx !== setIdx) {
+      startRestTimer(restSec, meta.ko, exIdx, setIdx);
+      syncActiveNotification();
+    }
+    return await coachEnterRest(token, exIdx, setIdx, restSec);
+  }
+
+  async function coachEnterRest(token, exIdx, setIdx, restSec) {
+    if (coachRunId !== token) return 'stop';
+    coachState.exIdx = exIdx;
+    coachState.setIdx = setIdx;
+    coachState.phase = 'resting';
+    coachState.noCount = false;
+    coachState.restEndAt = restState ? restState.endAt : (Date.now() + restSec * 1000);
+    renderLogger();
+    refreshCoachBar();
+    // 휴식 안내: "${restSec}초 휴식하세요." — 선택된 목소리(f/m) TTS
+    await speakCoachText(`${restSec}초 휴식하세요.`, token);
+    if (coachRunId !== token) return 'stop';
+    // 휴식 타이머가 0초가 될 때까지 대기 (정확히 10초 남았을 때 rest_10s.mp3는 startRestTimer가 단일 채널로 1회 재생)
+    const rs = restState;
+    if (!rs) return 'rested';
+    await coachWaitRest(rs, token);
+    if (coachRunId !== token) return 'stop';
+    return 'rested';
   }
 
   function updateGuidePreviewButtons(exId, playing) {
@@ -677,8 +999,6 @@
   async function toggleGuidePreview(exId) {
     if (guidePreviewState && guidePreviewState.exId === exId) {
       stopCoach(true);
-      guidePreviewState = null;
-      updateGuidePreviewButtons(exId, false);
       return;
     }
     const guide = coachGuide(exId);
@@ -687,18 +1007,18 @@
     if (coachState) stopCoach(true); else stopCoachAudioOnly();
     if (prevId) updateGuidePreviewButtons(prevId, false);
     const token = ++coachRunId;
-    guidePreviewState = { exId };
+    guidePreviewState = { exId, token, cancelled: false };
     updateGuidePreviewButtons(exId, true);
     coachBeginFocus();
     if (COACH_CORE_FORM_IDS.includes(exId)) {
       const ok = await playCoachClip(`form_${exId}.mp3`, token);
-      if (!ok && coachRunId === token && guidePreviewState && guidePreviewState.exId === exId) {
+      if (!ok && coachRunId === token && guidePreviewState && guidePreviewState.token === token && !guidePreviewState.cancelled) {
         await speakCoachText(guide.voiceCue, token);
       }
     } else {
       await speakCoachText(guide.voiceCue, token);
     }
-    if (guidePreviewState && guidePreviewState.exId === exId && coachRunId === token) {
+    if (guidePreviewState && guidePreviewState.token === token) {
       guidePreviewState = null;
       coachEndFocus();
       updateGuidePreviewButtons(exId, false);
@@ -709,13 +1029,16 @@
     tempoBase: coachTempoBase,
     effectiveTempo: coachEffectiveTempo,
     getState: () => coachState,
+    getRest: () => restState,
     start: startCoach,
     stop: stopCoach,
     preview: toggleGuidePreview,
+    single: playCoachSingle,
     isCore: (id) => COACH_CORE_FORM_IDS.includes(id),
     coreIds: COACH_CORE_FORM_IDS.slice(),
     voiceKey: coachVoiceKey,
     guideOf: coachGuide,
+    repsFor: coachRepsFor,
   };
 
   // ---- APK Update Check (version.json) ----
@@ -995,7 +1318,7 @@
     settings = {
       unit: 'kg', restSec: 90, autoRest: true, showImages: true, liveNotif: true,
       soundOn: true, alertVolume: 50, vibrateOnSet: false, cycleEnabled: false,
-      coachOn: true, coachVoice: 'f', coachRest10: true, coachFormFirst: true, coachCount: true, coachTempoMap: {},
+      coachOn: true, coachVoice: 'f', coachRest10: true, coachFormFirst: true, coachCount: true, coachTempoMap: {}, coachRepsMap: {},
       keepAwake: true, exRestMap: {}, exSort: 'auto',
       geminiKey: '', geminiModel: 'gemini-3.5-flash-lite',
       dietGoals: { kcal: 2400, carbs: 280, protein: 160, fat: 70 },
@@ -1021,6 +1344,8 @@
         if (settings.coachFormFirst === undefined) settings.coachFormFirst = true;
         if (settings.coachCount === undefined) settings.coachCount = true;
         if (!settings.coachTempoMap || typeof settings.coachTempoMap !== 'object' || Array.isArray(settings.coachTempoMap)) settings.coachTempoMap = {};
+        // v64: 종목별 코칭 카운팅 횟수 저장소
+        if (!settings.coachRepsMap || typeof settings.coachRepsMap !== 'object' || Array.isArray(settings.coachRepsMap)) settings.coachRepsMap = {};
         if (!settings.exSort || (!EX_SORT_LABELS[settings.exSort] && settings.exSort !== 'auto')) settings.exSort = 'auto';
         settings.dietGoals = Object.assign({ kcal: 2400, carbs: 280, protein: 160, fat: 70 }, parsed.dietGoals || {});
         if (!Array.isArray(settings.customMealTypes)) settings.customMealTypes = [];
@@ -1829,6 +2154,12 @@
       const topTime = topBar.querySelector('.rest-time');
       if (topTime && topTime.textContent !== label) topTime.textContent = label;
     }
+    // v64: 코치 바의 '휴식 중 00:45' 표시도 같은 초에 맞춰 갱신
+    const coachRest = document.querySelector('[data-coach-rest-left]');
+    if (coachRest && coachState && coachState.phase === 'resting') {
+      const txt = `휴식 중 ${label}`;
+      if (coachRest.textContent !== txt) coachRest.textContent = txt;
+    }
   }
 
   // v24: drive the rest bar smoothly every animation frame while the rest is running.
@@ -1864,18 +2195,26 @@
       if (left === 10 && !restState.tenSecPlayed) {
         restState.tenSecPlayed = true;
         if (settings.coachOn !== false && settings.coachRest10 !== false) {
-          playCoachSingle('rest_10s.mp3');
+          // v64: 단일 오디오 채널 — 휴식 중이 아닌 코칭·자세 미리 듣기가 재생 중이면 먼저 정지하고 10초 안내만 재생
+          const restingCoach = !!(coachState && coachState.phase === 'resting');
+          if (guidePreviewState || (coachState && !restingCoach)) stopCoach(true);
+          playCoachSingle('rest_10s.mp3', { focus: !restingCoach });
         }
       }
       if (left <= 0) {
+        const rs = restState;
+        const coachWaiting = !!(coachState && coachState.phase === 'resting');
         restState = null;
         clearRestTick();
         renderRestBar();
         if (loggerOpen) renderLogger();
         showToast('휴식 끝! 다음 세트 가볼까요?');
-        playSound('rest_end');
+        // v64: 코칭 모드가 휴식 중이면 바로 다음 세트 안내 TTS가 이어지므로 알림음(rest_end)은 겹치지 않게 생략
+        if (!coachWaiting) playSound('rest_end');
         try { if (navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch {}
         syncActiveNotification({ alert: true, restFinished: true });
+        // v64: 코칭 모드(핸즈프리) — 휴식 종료를 알려 다음 세트로 자동 진행
+        coachWakeRest(true, rs);
       } else {
         paintRestUI();
       }
@@ -1925,10 +2264,14 @@
       btn.onclick = () => {
         const act = btn.dataset.rest;
         if (act === 'skip') {
+          const rs = restState;
+          const coachWaiting = !!(coachState && coachState.phase === 'resting');
           restState = null;
           clearRestTick();
+          if (coachWaiting) stopCoachSingleAndTts();
           renderRestBar();
           syncActiveNotification();
+          coachWakeRest(true, rs);
         } else {
           const delta = Number(act) * 1000;
           restState.endAt = Math.max(Date.now() + 1000, restState.endAt + delta);
@@ -2253,9 +2596,8 @@
       }).join('');
 
       const isCoachActive = !!(coachState && coachState.exIdx === exIdx);
-      const coachPhaseText = isCoachActive
-        ? (coachState.phase === 'count' ? `${coachState.currentRep || 1}회 차 카운팅` : (coachState.phase === 'form' ? '자세 안내' : (coachState.phase === 'intro' ? '세트 안내' : (coachState.phase === 'done' ? '마무리' : '준비 · 시작'))))
-        : '';
+      // v64: 단계 표시 — form / intro / start / count / resting(휴식 중 00:45) / done
+      const coachPhaseText = isCoachActive ? coachPhaseLabel(coachState) : '';
 
       return `
         <div class="log-ex-card" data-ex-card="${exIdx}">
@@ -2283,12 +2625,19 @@
             <div class="coach-bar" data-coach-bar="${exIdx}">
               <div class="coach-bar-info">
                 <span class="coach-bar-title">🔊 AI PT쌤 코칭 중</span>
-                <span class="coach-bar-sub">${esc(coachPhaseText)}</span>
+                <span class="coach-bar-sub" data-coach-rest-left>${esc(coachPhaseText)}</span>
               </div>
               <div class="coach-bar-actions">
-                <button type="button" class="coach-tempo-btn" data-act="coach-tempo" data-delta="-0.5">−0.5초</button>
-                <span class="coach-tempo-val" data-coach-tempo-val="${exIdx}">${Number(coachState.tempoSec).toFixed(1)}초/회</span>
-                <button type="button" class="coach-tempo-btn" data-act="coach-tempo" data-delta="0.5">+0.5초</button>
+                <div class="coach-ctl-group" role="group" aria-label="템포 조절">
+                  <button type="button" class="coach-tempo-btn" data-act="coach-tempo" data-delta="-0.5">−0.5초</button>
+                  <span class="coach-tempo-val" data-coach-tempo-val="${exIdx}">${Number(coachState.tempoSec).toFixed(1)}초/회</span>
+                  <button type="button" class="coach-tempo-btn" data-act="coach-tempo" data-delta="0.5">+0.5초</button>
+                </div>
+                <div class="coach-ctl-group" role="group" aria-label="카운팅 횟수 조절">
+                  <button type="button" class="coach-tempo-btn coach-reps-btn" data-act="coach-reps" data-delta="-1" aria-label="카운팅 횟수 줄이기">−</button>
+                  <span class="coach-reps-val" data-coach-reps-val="${exIdx}">${coachRepsLabel(coachState)}</span>
+                  <button type="button" class="coach-tempo-btn coach-reps-btn" data-act="coach-reps" data-delta="1" aria-label="카운팅 횟수 늘리기">+</button>
+                </div>
                 <button type="button" class="coach-bar-stop" data-act="coach-stop">■ 정지</button>
               </div>
             </div>
@@ -2335,7 +2684,7 @@
 
     // Head events
     document.getElementById('log-min-btn').onclick = () => {
-      stopCoach(true);
+      // v64: 최소화해도 코칭 모드(핸즈프리)는 유지 — ■ 정지/활성 스피커 버튼으로만 끈다
       loggerOpen = false;
       renderLogger();
       renderMiniBar();
@@ -2399,9 +2748,25 @@
             if (!settings.coachTempoMap || typeof settings.coachTempoMap !== 'object') settings.coachTempoMap = {};
             settings.coachTempoMap[item.id] = Math.round((next - coachTempoBase(meta)) * 10) / 10;
             saveSettings();
-            const valEl = coachBarEl.querySelector('[data-coach-tempo-val]');
-            if (valEl) valEl.textContent = next.toFixed(1) + '초/회';
+            refreshCoachBar();
             showToast(`AI PT쌤 템포 ${next.toFixed(1)}초/회`);
+          };
+        });
+        // v64: 코칭 카운팅 횟수 − | N회 | + (1~30회, 종목별 settings.coachRepsMap[exId]에 저장·유지)
+        coachBarEl.querySelectorAll('[data-act="coach-reps"]').forEach(b => {
+          b.onclick = (ev) => {
+            ev.stopPropagation();
+            if (!coachState || coachState.exIdx !== exIdx) return;
+            const delta = Number(b.dataset.delta) || 0;
+            const cur = Number(coachState.targetReps) > 0 ? Math.round(coachState.targetReps) : 10;
+            const next = Math.min(30, Math.max(1, cur + delta));
+            if (next === cur) return;
+            coachState.targetReps = next;
+            if (!settings.coachRepsMap || typeof settings.coachRepsMap !== 'object') settings.coachRepsMap = {};
+            settings.coachRepsMap[item.id] = next;
+            saveSettings();
+            refreshCoachBar();
+            showToast(`AI PT쌤 카운팅 ${next}회`);
           };
         });
         const stopBtn = coachBarEl.querySelector('[data-act="coach-stop"]');
@@ -2626,7 +2991,9 @@
           if (delThis) delThis.onclick = () => {
             item.sets.splice(sIdx, 1);
             if (restState && restState.exIdx === exIdx && restState.setIdx === sIdx) {
+              const rs = restState;
               restState = null; clearRestTick();
+              coachWakeRest(false, rs);
               syncActiveNotification();
             }
             saveActive();
@@ -2751,10 +3118,18 @@
               try { if (navigator.vibrate) navigator.vibrate(25); } catch {}
             }
           }
-          if (s.done && settings.autoRest) {
+          // v64: 코칭 중 수동 완료(✓) — 코칭 모드는 끄지 않고 현재 카운팅만 멈춰 즉시 휴식(resting) 단계로 전환
+          const coachTarget = !!(coachState && coachState.phase !== 'resting' && coachState.exIdx === exIdx && coachState.setIdx === sIdx);
+          if (s.done && (settings.autoRest || coachTarget)) {
             startRestTimer(getExRestSec(item.id), meta.ko, exIdx, sIdx);
+            if (coachTarget) {
+              coachInterruptSeq++;
+              stopCoachAudioOnly();
+            }
           } else if (!s.done && restState && restState.exIdx === exIdx && restState.setIdx === sIdx) {
+            const rs = restState;
             restState = null; clearRestTick();
+            coachWakeRest(false, rs);
             syncActiveNotification();
           } else {
             syncActiveNotification();
@@ -2772,13 +3147,22 @@
             if (act === 'minus') {
               restState.endAt -= 15000;
               if (restState.endAt <= Date.now()) {
-                restState = null; clearRestTick(); renderLogger(); syncActiveNotification(); return;
+                const rs = restState;
+                restState = null; clearRestTick(); renderLogger(); syncActiveNotification();
+                coachWakeRest(true, rs);
+                return;
               }
             } else if (act === 'plus') {
               restState.endAt += 15000;
               restState.totalSec = Math.max(restState.totalSec, Math.ceil((restState.endAt - Date.now()) / 1000));
             } else if (act === 'skip') {
-              restState = null; clearRestTick(); renderLogger(); syncActiveNotification(); return;
+              const rs = restState;
+              const coachWaiting = !!(coachState && coachState.phase === 'resting');
+              restState = null; clearRestTick();
+              if (coachWaiting) stopCoachSingleAndTts(); // v64: 휴식 낭독/10초 안내가 남아 있으면 끊고 바로 다음 세트로
+              renderLogger(); syncActiveNotification();
+              coachWakeRest(true, rs);
+              return;
             }
             renderRestBar();
             syncActiveNotification();
@@ -4183,13 +4567,18 @@
           const v = b.dataset.coachVoice === 'm' ? 'm' : 'f';
           settings.coachVoice = v;
           saveSettings();
-          openSettingsSheet();
+          // v64: openSettingsSheet()로 시트를 다시 그리면 스크롤이 맨 위로 튀는 버그 수정 — 열린 시트에서 활성 표시만 즉시 갱신
+          body.querySelectorAll('[data-coach-voice]').forEach(x => {
+            const on = x.dataset.coachVoice === v;
+            x.classList.toggle('active', on);
+            x.setAttribute('aria-pressed', on ? 'true' : 'false');
+          });
           showToast(`목소리: ${v === 'm' ? '친근한 남성' : '밝은 여성 (기본)'}`);
         };
       });
       const coachPreviewBtn = body.querySelector('#set-coach-preview');
       if (coachPreviewBtn) coachPreviewBtn.onclick = () => {
-        if (coachState) stopCoach(true); else stopCoachAudioOnly();
+        stopCoach(true);
         const token = ++coachRunId;
         coachBeginFocus();
         playCoachClip('rest_10s.mp3', token).then(() => { if (coachRunId === token) coachEndFocus(); });
@@ -10278,7 +10667,7 @@
 
       // 3) 전체 화면 운동 기록 중이면 최소화 (운동·타이머는 그대로 유지)
       if (activeWorkout && loggerOpen) {
-        stopCoach(true);
+        // v64: 뒤로가기로 로거를 최소화해도 코칭 모드는 유지
         loggerOpen = false;
         renderLogger();
         renderMiniBar();

@@ -1,6 +1,6 @@
 {
-  "versionCode": 63,
-  "versionName": "1.1.61",
+  "versionCode": 64,
+  "versionName": "1.1.62",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "AI PT쌤 음성 코칭(자세 안내·숫자 카운팅·휴식 10초 전 안내·목소리 2종) + 290종 종목별 자세 가이드"
+  "notes": "AI PT쌤 연속 핸즈프리 코칭(세트 자동 완료 체크·휴식 안내·다음 세트 자동 진행·코칭 횟수 조절) + 목소리 일관성·음성 겹침 수정 + 설정 스크롤 유지"
 }
