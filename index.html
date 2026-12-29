@@ -3619,6 +3619,27 @@ body.tpl-ex-reordering {
   user-select: none;
 }
 
+/* v63: AI PT쌤 음성 코칭 · 종목 자세 가이드 */
+.ex-coach-btn { font-size: 16px !important; line-height: 1; }
+.ex-coach-btn.active { background: var(--accent, #E85D32) !important; color: #fff !important; }
+.coach-bar { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; padding: 9px 11px; border-radius: 12px; background: var(--fill); border: 1px solid var(--line); }
+.coach-bar-info { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.coach-bar-title { font-weight: 700; }
+.coach-bar-sub { color: var(--quiet); }
+.coach-bar-actions { display: flex; align-items: center; gap: 6px; }
+.coach-tempo-btn, .coach-bar-stop { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 9px; padding: 5px 8px; font-size: 11.5px; font-weight: 650; }
+.coach-bar-stop { margin-left: auto; color: #E5484D; }
+.coach-tempo-val { font-size: 11.5px; color: var(--quiet); min-width: 54px; text-align: center; font-variant-numeric: tabular-nums; }
+.ex-guide-card { margin: 0 0 14px; padding: 12px 13px; border-radius: 14px; background: var(--fill); border: 1px solid var(--line); }
+.ex-guide-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.ex-guide-title { font-size: 13.5px; font-weight: 750; }
+.ex-guide-listen { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px; padding: 5px 10px; font-size: 12px; font-weight: 700; }
+.ex-guide-listen.active { background: var(--accent, #E85D32); border-color: transparent; color: #fff; }
+.ex-guide-row { display: flex; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.ex-guide-head + .ex-guide-row { border-top: none; padding-top: 2px; }
+.ex-guide-label { flex: 0 0 58px; font-size: 12px; font-weight: 700; color: var(--quiet); }
+.ex-guide-text { flex: 1; font-size: 12.5px; line-height: 1.55; color: var(--text); }
+
 </style>
 </head>
 <body>
@@ -3691,6 +3712,7 @@ body.tpl-ex-reordering {
 <input type="file" id="inbody-photo-input" accept="image/*" class="hidden">
 
 <script src="exercises.js"></script>
+<script src="exercise_guides.js"></script>
 <script src="visuals.js"></script>
 <script src="app.js"></script>
 <script>

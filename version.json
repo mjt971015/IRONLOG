@@ -1,6 +1,6 @@
 {
-  "versionCode": 62,
-  "versionName": "1.1.60",
+  "versionCode": 63,
+  "versionName": "1.1.61",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "운동 중 로거·루틴 편집에서 꾹 눌러 드래그로 운동 순서 변경"
+  "notes": "AI PT쌤 음성 코칭(자세 안내·숫자 카운팅·휴식 10초 전 안내·목소리 2종) + 290종 종목별 자세 가이드"
 }
