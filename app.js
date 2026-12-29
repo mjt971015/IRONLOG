@@ -17,8 +17,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 64;
-  const APP_VERSION_NAME = '1.1.62';
+  const APP_VERSION_CODE = 65;
+  const APP_VERSION_NAME = '1.1.63';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -385,6 +385,8 @@
   //      (카운팅 끝 → 세트 자동 완료 체크 → "${restSec}초 휴식하세요." → 10초 전 안내 → 휴식 끝 → 다음 세트 자동 진행)
   const COACH_CORE_FORM_IDS = ['ch_01','ch_02','ch_04','ch_14','bk_01','bk_05','bk_14','bk_20','bk_52','sh_01','sh_03','sh_11','sh_36','lg_01','lg_10','lg_11','lg_20','lg_22','lg_26','bi_01','bi_03','tr_01'];
   const COACH_NUM_WORDS = ['','하나','둘','셋','넷','다섯','여섯','일곱','여덟','아홉','열','열한','열둘','열셋','열넷','열다섯','열여섯','열일곱','열여덟','열아홉','스물','스물한','스물둘','스물셋','스물넷','스물다섯','스물여섯','스물일곱','스물여덟','스물아홉','서른'];
+  // v65: video/{exId}.mp4 루프 동작 영상이 배포되면 여기에 종목 id를 추가한다 (파일이 없을 때 404 콘솔 오류 없이 일러스트로 표시)
+  const COACH_VIDEO_IDS = new Set([]);
   const COACH_TTS_TIMEOUT_MS = 12000; // v64: 네이티브 TTS 완료 콜백 안전 타임아웃(최대 12초)
   let coachState = null; // { exIdx, exId, tempoSec, phase, currentRep, targetReps, setIdx, setNo, restEndAt, noCount }
   let coachRunId = 0;
@@ -469,6 +471,7 @@
     return '준비 · 시작';
   }
   function refreshCoachBar() {
+    if (coachFullscreenOpen) coachFullscreenPaint(); // v65: 전체 화면 코칭도 같은 순간 즉시 갱신
     if (!loggerOpen || !coachState) return;
     const bar = document.querySelector(`[data-coach-bar="${coachState.exIdx}"]`);
     if (!bar) return;
@@ -676,6 +679,7 @@
   function stopCoach(silent) {
     coachRunId++;
     coachState = null;
+    closeCoachFullscreen(); // v65: 정지·운동 종료 시 전체 화면 코칭 오버레이도 함께 닫는다
     if (guidePreviewState) {
       const g = guidePreviewState;
       guidePreviewState = null;
@@ -721,6 +725,16 @@
     return null;
   }
 
+  // v65: 세션 커서(afterIdx) 뒤의 첫 미완료 세트 — ⏭/⏮ 점프 후에도 뒤로 되돌아가지 않고 앞으로만 진행
+  function coachPickIncompleteSetAfter(item, afterIdx) {
+    const sets = (item && item.sets) || [];
+    const from = Math.max(0, (afterIdx == null ? -1 : afterIdx) + 1);
+    for (let i = from; i < sets.length; i++) {
+      if (!sets[i].done) return { setIdx: i, set: sets[i] };
+    }
+    return null;
+  }
+
   function coachFindNextExerciseIdx(currentIdx) {
     const exs = (activeWorkout && activeWorkout.exercises) || [];
     for (let i = currentIdx + 1; i < exs.length; i++) {
@@ -734,7 +748,7 @@
 
   function coachSetIntroLine(item, setIdx, set, meta) {
     const doneBefore = item.sets.slice(0, setIdx).filter(s => s.done).length;
-    const setNo = doneBefore + 1;
+    const setNo = setIdx + 1; // v65: ⏭로 세트를 건너뛰어도 실제 세트 번호로 표시
     const isTime = meta.mode === 'time' || meta.mode === 'cardio';
     const wNum = Math.round(parseFloat(set && set.w));
     const rNum = Math.round(parseFloat(set && set.r));
@@ -742,7 +756,7 @@
     if (Number.isFinite(wNum) && wNum > 0) line += `, ${wNum}${settings.unit === 'lb' ? '파운드' : '킬로그램'}`;
     if (!isTime && Number.isFinite(rNum) && rNum > 0) line += ` ${rNum}회 목표입니다.`;
     else line += ' 시작합니다.';
-    return { line, setNo, isFirst: doneBefore === 0, isTime };
+    return { line, setNo, isFirst: setIdx === 0, isTime }; // v65: 세트를 건너뛰어도 자세 안내는 종목 첫 세트(setIdx 0)에서만
   }
 
   // v64: 코칭 모드(스피커 ON) — 사용자가 ■ 정지/스피커 버튼을 다시 누를 때까지 연속으로 유지된다
@@ -756,14 +770,18 @@
     coachState = {
       exIdx, exId: item.id, tempoSec: coachEffectiveTempo(meta), phase: 'form',
       currentRep: 0, targetReps: 0, setIdx: null, setNo: 0, restEndAt: 0, noCount: false,
+      startedAt: Date.now(), restTotalSec: 0,
     };
     coachBeginFocus();
     renderLogger();
+    openCoachFullscreen(); // v65: 스피커 버튼 → 코칭 시작과 동시에 파란 전체 화면 코칭 자동 오픈
     await runCoachSession(token, exIdx);
   }
 
-  async function runCoachSession(token, startExIdx) {
+  async function runCoachSession(token, startExIdx, opts) {
     let exIdx = startExIdx;
+    let startSetIdx = (opts && Number.isInteger(opts.setIdx)) ? opts.setIdx : null;
+    let cursorSetIdx = -1; // v65: 이 세션에서 지나온 세트 인덱스 — ⏭/⏮ 점프 후에도 앞으로만 진행
     while (coachRunId === token) {
       if (!activeWorkout || !activeWorkout.exercises[exIdx]) return;
       const item = activeWorkout.exercises[exIdx];
@@ -773,12 +791,20 @@
       coachState.tempoSec = coachEffectiveTempo(meta);
       coachState.noCount = false;
 
-      const tgt = coachPickIncompleteSet(item);
+      let tgt = null;
+      if (startSetIdx != null) {
+        const ss = item.sets && item.sets[startSetIdx];
+        if (ss) { tgt = { setIdx: startSetIdx, set: ss }; cursorSetIdx = startSetIdx - 1; }
+        startSetIdx = null;
+      }
+      if (!tgt) tgt = coachPickIncompleteSetAfter(item, cursorSetIdx);
       if (!tgt) {
-        // 현재 종목의 모든 세트 완료 → 다음 미완료 종목이 있으면 안내 후 이동, 없으면 운동 종료
+        // 현재 종목의 남은 세트 완료 → 다음 미완료 종목이 있으면 안내 후 이동, 없으면 운동 종료
         const nextEx = coachFindNextExerciseIdx(exIdx);
         if (nextEx < 0) { await coachFinishSession(token); return; }
         exIdx = nextEx;
+        cursorSetIdx = -1;
+        startSetIdx = null;
         const nextItem = activeWorkout.exercises[exIdx];
         const nextMeta = getEx(nextItem.id) || { id: nextItem.id, ko: nextItem.id, part: 'other', mode: 'wr' };
         coachState.exIdx = exIdx;
@@ -795,9 +821,13 @@
         continue;
       }
 
+      cursorSetIdx = tgt.setIdx;
       const res = await coachRunOneSet(token, exIdx, tgt.setIdx, tgt.set, meta, item);
       if (res === 'stop') return;
-      // 'rested' → 휴식 종료 후 같은 종목의 다음 미완료 세트(또는 종목 완료 처리)를 다시 스캔
+      // v65: 카드 드래그로 종목 인덱스가 바뀌었으면 같은 종목 객체를 찾아 인덱스를 동기화
+      const curIdx = activeWorkout.exercises.indexOf(item);
+      if (curIdx >= 0 && curIdx !== exIdx) exIdx = curIdx;
+      // 'rested' → 휴식 종료 후 같은 종목의 다음 미완료 세트(또는 종료 처리)를 다시 스캔
     }
   }
 
@@ -972,6 +1002,7 @@
     coachState.phase = 'resting';
     coachState.noCount = false;
     coachState.restEndAt = restState ? restState.endAt : (Date.now() + restSec * 1000);
+    coachState.restTotalSec = restState ? restState.totalSec : restSec;
     renderLogger();
     refreshCoachBar();
     // 휴식 안내: "${restSec}초 휴식하세요." — 선택된 목소리(f/m) TTS
@@ -1025,6 +1056,443 @@
     }
   }
 
+
+  // ============================================================================
+  // v65: 파란색 전체 화면 AI PT쌤 코칭 오버레이 (#coach-fullscreen)
+  // - 스피커 버튼으로 코칭을 시작하면 자동으로 열리고, 상단 < 최소화는 오버레이만 닫는다(코칭 계속).
+  // - 로거 코치 바를 탭하면 다시 전체 화면으로 복귀한다. ■ 정지/운동 종료 시 오버레이도 닫힌다.
+  // ============================================================================
+  let coachFullscreenOpen = false;
+  let coachFsRaf = null;
+  let coachFsRenderedKey = '';
+  let coachFsUi = {};
+
+  function coachFsVoiceLabel() { return coachVoiceKey() === 'm' ? '친근한 남성' : '밝은 여성'; }
+  function coachFsSetWeightNum(set) {
+    const w = Math.round(parseFloat(set && set.w));
+    return Number.isFinite(w) && w > 0 ? w : 0;
+  }
+  function coachFsRestInfo(st, now) {
+    let endAt = st.restEndAt || 0;
+    let totalSec = Number(st.restTotalSec) || 0;
+    if (restState && restState.exIdx === st.exIdx && restState.setIdx === st.setIdx) {
+      endAt = restState.endAt;
+      totalSec = Number(restState.totalSec) || totalSec;
+    }
+    const left = Math.max(0, Math.ceil((endAt - now) / 1000));
+    return { left, endAt, totalSec };
+  }
+  // 실시간 자막 문구 — 현재 코칭 단계(form/intro/start/count/resting/done)에 맞춰 갱신
+  function coachFsCaption(st, item, meta, now) {
+    if (!st) return '';
+    const set = (Number.isInteger(st.setIdx) && item && item.sets) ? item.sets[st.setIdx] : null;
+    if (st.phase === 'resting') {
+      const ri = coachFsRestInfo(st, now);
+      if (ri.left <= 10) return '휴식 10초 전, 준비하세요!';
+      const totalSec = Number(st.restTotalSec) || (restState ? Number(restState.totalSec) : 0) || getExRestSec(st.exId);
+      return `${totalSec}초 휴식하세요.`;
+    }
+    if (st.phase === 'form') {
+      const g = coachGuide(st.exId);
+      return (g && g.voiceCue) ? g.voiceCue : '자세를 잡고 천천히 준비하세요.';
+    }
+    if (st.phase === 'intro') {
+      const unit = settings.unit === 'lb' ? 'lb' : 'kg';
+      const isTime = meta && (meta.mode === 'time' || meta.mode === 'cardio');
+      const w = coachFsSetWeightNum(set);
+      const reps = Math.max(1, Math.round(Number(st.targetReps) || 0) || 1);
+      const head = `${Number(st.setNo) || 1}세트, `;
+      if (isTime) return w > 0 ? `${head}${w}초 목표` : `${head}${reps}회 목표`;
+      return w > 0 ? `${head}${w}${unit} × ${reps}회 목표` : `${head}${reps}회 목표`;
+    }
+    if (st.phase === 'start') return '준비, 시작!';
+    if (st.phase === 'count') {
+      if (st.noCount) return '자세를 유지하며 천천히 진행하세요.';
+      const n = Math.max(0, Math.min(30, Math.round(Number(st.currentRep) || 0)));
+      if (n <= 0) return '준비, 시작!';
+      // 최근 3회차까지 "하나! 둘! 셋!"처럼 실시간으로 이어 보여 준다
+      const words = [];
+      for (let k = Math.max(1, n - 2); k <= n; k++) words.push(`${COACH_NUM_WORDS[k] || String(k)}!`);
+      return words.join(' ');
+    }
+    if (st.phase === 'done') return '오늘 운동을 모두 마쳤습니다. 수고하셨습니다!';
+    return '준비하세요.';
+  }
+  function coachFsSetText(el, val) { if (el && el.textContent !== val) el.textContent = val; }
+
+  function coachFsAdjustTempo(delta) {
+    if (!coachState || !activeWorkout) return;
+    const item = activeWorkout.exercises[coachState.exIdx];
+    if (!item) return;
+    const meta = getEx(item.id) || { id: item.id, ko: item.id, part: 'other', mode: 'wr' };
+    const cur = Number(coachState.tempoSec) || coachEffectiveTempo(meta);
+    const next = Math.min(5, Math.max(1, Math.round((cur + delta) * 10) / 10));
+    if (next === cur) return;
+    coachState.tempoSec = next;
+    if (!settings.coachTempoMap || typeof settings.coachTempoMap !== 'object') settings.coachTempoMap = {};
+    settings.coachTempoMap[item.id] = Math.round((next - coachTempoBase(meta)) * 10) / 10;
+    saveSettings();
+    refreshCoachBar();
+    coachFullscreenPaint();
+    showToast(`AI PT쌤 템포 ${next.toFixed(1)}초/회`);
+  }
+  function coachFsAdjustReps(delta) {
+    if (!coachState || !activeWorkout) return;
+    const item = activeWorkout.exercises[coachState.exIdx];
+    if (!item) return;
+    const meta = getEx(item.id) || { id: item.id, ko: item.id, part: 'other', mode: 'wr' };
+    const set = Number.isInteger(coachState.setIdx) ? item.sets[coachState.setIdx] : null;
+    const cur = Number(coachState.targetReps) > 0 ? Math.round(coachState.targetReps) : coachRepsFor(meta, set);
+    const next = Math.min(30, Math.max(1, cur + delta));
+    if (next === cur) return;
+    coachState.targetReps = next; // 카운팅 중이어도 다음 회차부터 즉시 반영
+    if (!settings.coachRepsMap || typeof settings.coachRepsMap !== 'object') settings.coachRepsMap = {};
+    settings.coachRepsMap[item.id] = next;
+    saveSettings();
+    refreshCoachBar();
+    coachFullscreenPaint();
+    showToast(`AI PT쌤 카운팅 ${next}회`);
+  }
+
+  // ⏮ 이전 세트 / ⏭ 다음 세트 — 같은 코칭 세션을 유지한 채 대상 세트로 즉시 이동(단일 오디오 채널 유지)
+  function coachJumpTo(exIdx, setIdx) {
+    if (!activeWorkout || !activeWorkout.exercises[exIdx]) return;
+    const item = activeWorkout.exercises[exIdx];
+    if (!item.sets || !item.sets[setIdx]) return;
+    const meta = getEx(item.id) || { id: item.id, ko: item.id, part: 'other', mode: 'wr' };
+    const prevStartedAt = (coachState && coachState.startedAt) ? coachState.startedAt : Date.now();
+    stopCoachAudioOnly(); // 진행 중인 클립·TTS·대기·휴식 대기 모두 즉시 취소(동시 재생 ≤ 1)
+    if (restState) { restState = null; clearRestTick(); renderRestBar(); syncActiveNotification(); }
+    const token = ++coachRunId;
+    coachState = {
+      exIdx, exId: item.id, tempoSec: coachEffectiveTempo(meta), phase: 'intro',
+      currentRep: 0, targetReps: coachRepsFor(meta, item.sets[setIdx]), setIdx, setNo: setIdx + 1,
+      restEndAt: 0, noCount: false, startedAt: prevStartedAt, restTotalSec: 0,
+    };
+    coachBeginFocus();
+    if (loggerOpen) renderLogger();
+    if (coachFullscreenOpen) {
+      coachFsRenderedKey = '';
+      coachFullscreenBuild();
+      startCoachFullscreenLoop();
+    }
+    runCoachSession(token, exIdx, { setIdx });
+  }
+
+  function coachFullscreenNext() {
+    if (!coachState || !activeWorkout) return;
+    // 휴식 중이면 휴식 건너뛰고 즉시 다음 세트로 (세션 루프가 다음 미완료 세트를 이어서 시작)
+    if (coachState.phase === 'resting') {
+      const rs = restState;
+      if (rs) {
+        restState = null;
+        clearRestTick();
+        stopCoachSingleAndTts();
+        renderRestBar();
+        if (loggerOpen) renderLogger();
+        syncActiveNotification();
+        coachWakeRest(true, rs);
+      }
+      return;
+    }
+    if (coachState.phase === 'done') return;
+    const exIdx = coachState.exIdx;
+    const item = activeWorkout.exercises[exIdx];
+    if (!item) return;
+    const curSet = Number.isInteger(coachState.setIdx) ? coachState.setIdx : -1;
+    for (let j = curSet + 1; j < (item.sets || []).length; j++) {
+      if (!item.sets[j].done) { coachJumpTo(exIdx, j); return; }
+    }
+    const nextEx = coachFindNextExerciseIdx(exIdx);
+    if (nextEx >= 0) {
+      const nextItem = activeWorkout.exercises[nextEx];
+      const t = coachPickIncompleteSet(nextItem);
+      if (t) { coachJumpTo(nextEx, t.setIdx); return; }
+    }
+    showToast('다음 세트가 없어요');
+  }
+
+  function coachFullscreenPrev() {
+    if (!coachState || !activeWorkout) return;
+    const exIdx = coachState.exIdx;
+    const item = activeWorkout.exercises[exIdx];
+    if (!item) return;
+    // 휴식 중에는 방금 마친 세트를 다시, 세트 진행 중에는 한 세트 앞으로
+    const curSet = Number.isInteger(coachState.setIdx) ? coachState.setIdx : 0;
+    const targetSet = coachState.phase === 'resting' ? curSet : curSet - 1;
+    if (targetSet >= 0 && item.sets && item.sets[targetSet]) { coachJumpTo(exIdx, targetSet); return; }
+    for (let e = exIdx - 1; e >= 0; e--) {
+      const it = activeWorkout.exercises[e];
+      if (it && it.sets && it.sets.length) { coachJumpTo(e, it.sets.length - 1); return; }
+    }
+    if (item.sets && item.sets[0]) coachJumpTo(exIdx, 0);
+    else showToast('이전 세트가 없어요');
+  }
+
+  function coachFullscreenBuild() {
+    const root = document.getElementById('coach-fullscreen');
+    if (!root || !coachState || !activeWorkout) return;
+    const st = coachState;
+    const item = activeWorkout.exercises[st.exIdx];
+    if (!item) return;
+    const meta = getEx(item.id) || { id: item.id, ko: item.id, equip: 'other', part: 'other', sub: '', mode: 'wr' };
+    const equipTxt = (window.EQUIP_LABELS && window.EQUIP_LABELS[meta.equip]) || '';
+    const partTxt = meta.sub || (window.PART_LABELS && window.PART_LABELS[meta.part]) || '';
+    const subTxt = [equipTxt, partTxt].filter(Boolean).join(' · ');
+    const imgSrc = (typeof window.exImgSrcFor === 'function') ? window.exImgSrcFor(meta) : null;
+    const useVideo = COACH_VIDEO_IDS.has(item.id);
+    const voiceLabel = coachFsVoiceLabel();
+    const key = st.exIdx + ':' + item.id;
+
+    root.innerHTML = `
+      <div class="coach-fs-inner">
+        <div class="coach-fs-top">
+          <div class="coach-fs-top-left">
+            <button type="button" class="coach-fs-circle" id="coach-fs-min" data-act="coach-fs-min" aria-label="최소화">‹</button>
+            <div class="coach-fs-timer" id="coach-fs-timer">00:00</div>
+          </div>
+          <button type="button" class="coach-fs-voice" id="coach-fs-voice" data-act="coach-fs-voice" aria-label="목소리 전환">
+            <span id="coach-fs-voice-label">${esc(voiceLabel)}</span>
+            <span class="coach-fs-voice-dot" aria-hidden="true">🔊</span>
+          </button>
+        </div>
+        <div class="coach-fs-title-row">
+          <div class="coach-fs-title-wrap">
+            <div class="coach-fs-ex-title" id="coach-fs-title">${esc(meta.ko || '')}</div>
+            <div class="coach-fs-ex-sub" id="coach-fs-sub">${esc(subTxt)}</div>
+          </div>
+          <div class="coach-fs-side">
+            <button type="button" class="coach-fs-circle" id="coach-fs-detail" data-act="coach-fs-detail" aria-label="운동 상세">···</button>
+            <button type="button" class="coach-fs-circle" id="coach-fs-settings" data-act="coach-fs-settings" aria-label="설정">⚙</button>
+          </div>
+        </div>
+        <div class="coach-fs-stage">
+          <div class="coach-fs-media" id="coach-fs-media">
+            ${useVideo ? `<video id="coach-fs-video" class="coach-fs-video hidden" src="video/${esc(item.id)}.mp4" loop muted autoplay playsinline></video>` : ''}
+            ${imgSrc
+              ? `<img id="coach-fs-img" src="${esc(imgSrc)}" alt="${esc(meta.ko || '')}">`
+              : `<div class="coach-fs-svg" id="coach-fs-fallback">${(typeof window.renderExHeroVisual === 'function') ? window.renderExHeroVisual(meta) : ''}</div>`}
+            <div class="coach-fs-badge">동작 가이드</div>
+          </div>
+          <div class="coach-fs-caption" id="coach-fs-caption" aria-live="polite"></div>
+        </div>
+        <div class="coach-fs-count-block">
+          <div class="coach-fs-count-main">
+            <span class="coach-fs-count-num" id="coach-fs-count-num">0</span>
+            <span class="coach-fs-count-den" id="coach-fs-count-den">/ 10회</span>
+          </div>
+          <div class="coach-fs-meta">
+            <span class="coach-fs-phase" id="coach-fs-phase">1세트 진행중</span>
+            <span class="coach-fs-sep">|</span>
+            <span class="coach-fs-info" id="coach-fs-info"></span>
+          </div>
+          <div class="coach-fs-prog"><div class="coach-fs-prog-fill" id="coach-fs-prog-fill"></div></div>
+        </div>
+        <div class="coach-fs-adjust">
+          <div class="coach-fs-adj-card">
+            <button type="button" class="coach-fs-adj-btn" data-act="coach-fs-tempo" data-delta="-0.5" aria-label="템포 줄이기">−</button>
+            <div class="coach-fs-adj-val"><div class="coach-fs-adj-v" id="coach-fs-tempo-val">2.8초</div><div class="coach-fs-adj-l">템포</div></div>
+            <button type="button" class="coach-fs-adj-btn" data-act="coach-fs-tempo" data-delta="0.5" aria-label="템포 늘리기">+</button>
+          </div>
+          <div class="coach-fs-adj-card">
+            <button type="button" class="coach-fs-adj-btn" data-act="coach-fs-reps" data-delta="-1" aria-label="목표 횟수 줄이기">−</button>
+            <div class="coach-fs-adj-val"><div class="coach-fs-adj-v" id="coach-fs-reps-val">10회</div><div class="coach-fs-adj-l">목표 횟수</div></div>
+            <button type="button" class="coach-fs-adj-btn" data-act="coach-fs-reps" data-delta="1" aria-label="목표 횟수 늘리기">+</button>
+          </div>
+        </div>
+        <div class="coach-fs-controls">
+          <button type="button" class="coach-fs-ctrl-btn" data-act="coach-fs-prev" aria-label="이전 세트"><span class="ar">⏮</span>이전 세트</button>
+          <button type="button" class="coach-fs-ctrl-btn stop" data-act="coach-fs-stop" aria-label="코칭 정지"><span class="ar">■</span>정지</button>
+          <button type="button" class="coach-fs-ctrl-btn" data-act="coach-fs-next" aria-label="다음 세트"><span class="ar">⏭</span>다음 세트</button>
+        </div>
+      </div>
+    `;
+    coachFsRenderedKey = key;
+    coachFsUi = {};
+
+    const q = (sel) => root.querySelector(sel);
+    const minBtn = q('#coach-fs-min');
+    if (minBtn) minBtn.onclick = () => closeCoachFullscreen();
+    const voiceBtn = q('#coach-fs-voice');
+    if (voiceBtn) voiceBtn.onclick = () => {
+      settings.coachVoice = coachVoiceKey() === 'm' ? 'f' : 'm';
+      saveSettings();
+      showToast(`AI PT쌤 목소리: ${coachFsVoiceLabel()}`);
+      coachFullscreenPaint(true);
+    };
+    const detailBtn = q('#coach-fs-detail');
+    if (detailBtn) detailBtn.onclick = () => openExerciseDetail(item.id);
+    const settingsBtn = q('#coach-fs-settings');
+    if (settingsBtn) settingsBtn.onclick = () => openSettingsSheet();
+    root.querySelectorAll('[data-act="coach-fs-tempo"]').forEach(b => {
+      b.onclick = () => coachFsAdjustTempo(Number(b.dataset.delta) || 0);
+    });
+    root.querySelectorAll('[data-act="coach-fs-reps"]').forEach(b => {
+      b.onclick = () => coachFsAdjustReps(Number(b.dataset.delta) || 0);
+    });
+    const prevBtn = q('[data-act="coach-fs-prev"]');
+    if (prevBtn) prevBtn.onclick = () => coachFullscreenPrev();
+    const nextBtn = q('[data-act="coach-fs-next"]');
+    if (nextBtn) nextBtn.onclick = () => coachFullscreenNext();
+    const stopBtn = q('[data-act="coach-fs-stop"]');
+    if (stopBtn) stopBtn.onclick = () => stopCoach();
+
+    // 일러스트 로드 실패 시 자동 폴백(벡터 다이어그램)
+    const imgEl = q('#coach-fs-img');
+    const mediaEl = q('#coach-fs-media');
+    if (imgEl) {
+      imgEl.onerror = () => {
+        if (imgEl.dataset.failed) return;
+        imgEl.dataset.failed = '1';
+        imgEl.classList.add('hidden');
+        if (mediaEl && !mediaEl.querySelector('.coach-fs-svg')) {
+          const fb = document.createElement('div');
+          fb.className = 'coach-fs-svg';
+          fb.id = 'coach-fs-fallback';
+          fb.innerHTML = (typeof window.renderExHeroVisual === 'function') ? window.renderExHeroVisual(meta) : '';
+          mediaEl.insertBefore(fb, imgEl.nextSibling);
+        }
+      };
+    }
+    // video/{exId}.mp4 루프 재생 — 로드 실패/onerror 시 자동으로 일러스트 폴백
+    const vidEl = q('#coach-fs-video');
+    if (vidEl) {
+      const showVid = () => { if (!vidEl.dataset.failed) vidEl.classList.remove('hidden'); };
+      const failVid = () => { vidEl.dataset.failed = '1'; vidEl.classList.add('hidden'); try { vidEl.pause(); } catch {} };
+      vidEl.onerror = failVid;
+      vidEl.onloadeddata = showVid;
+      vidEl.oncanplay = showVid;
+      try { const p = vidEl.play(); if (p && p.catch) p.catch(() => {}); } catch {}
+      setTimeout(() => {
+        if (coachFsRenderedKey !== key) return;
+        if (!vidEl.dataset.failed && vidEl.classList.contains('hidden')) failVid();
+      }, 2500);
+    }
+
+    coachFullscreenPaint(true);
+    startCoachFullscreenLoop();
+  }
+
+  function coachFullscreenPaint(force) {
+    if (!coachFullscreenOpen) return;
+    const root = document.getElementById('coach-fullscreen');
+    if (!root) return;
+    const st = coachState;
+    if (!st || !activeWorkout) return;
+    const item = activeWorkout.exercises[st.exIdx];
+    if (!item) return;
+    const key = st.exIdx + ':' + item.id;
+    if (coachFsRenderedKey !== key) { coachFullscreenBuild(); return; }
+    const meta = getEx(item.id) || { id: item.id, ko: item.id, equip: 'other', part: 'other', sub: '', mode: 'wr' };
+    const set = (Number.isInteger(st.setIdx) && item.sets) ? item.sets[st.setIdx] : null;
+    const now = Date.now();
+    const q = (sel) => root.querySelector(sel);
+    const ui = coachFsUi;
+
+    // 상단 경과 시간 — 휴식 중에는 남은 휴식 시간
+    let timerTxt;
+    if (st.phase === 'resting') timerTxt = fmtDuration(coachFsRestInfo(st, now).left);
+    else timerTxt = fmtDuration(Math.max(0, Math.floor((now - (st.startedAt || now)) / 1000)));
+    if (force || ui.timer !== timerTxt) { ui.timer = timerTxt; coachFsSetText(q('#coach-fs-timer'), timerTxt); }
+
+    const vLabel = coachFsVoiceLabel();
+    if (force || ui.voice !== vLabel) { ui.voice = vLabel; coachFsSetText(q('#coach-fs-voice-label'), vLabel); }
+
+    const cap = coachFsCaption(st, item, meta, now);
+    if (force || ui.caption !== cap) { ui.caption = cap; coachFsSetText(q('#coach-fs-caption'), cap); }
+
+    const unit = settings.unit === 'lb' ? 'lb' : 'kg';
+    const isTime = meta.mode === 'time' || meta.mode === 'cardio';
+    const restSec = getExRestSec(item.id);
+    const targetReps = Math.max(1, Math.round(Number(st.targetReps) || coachRepsFor(meta, set) || 10));
+    const wNum = coachFsSetWeightNum(set);
+    const setNo = Number(st.setNo) || 1;
+    let numTxt, denTxt, phaseTxt, prog, isRest = false;
+    if (st.phase === 'resting') {
+      const ri = coachFsRestInfo(st, now);
+      numTxt = fmtDuration(ri.left);
+      denTxt = '';
+      phaseTxt = '휴식 중';
+      prog = ri.totalSec > 0 ? Math.min(1, Math.max(0, (ri.endAt - now) / (ri.totalSec * 1000))) : 0;
+      isRest = true;
+    } else if (st.phase === 'done') {
+      numTxt = '✓'; denTxt = ''; phaseTxt = '마무리'; prog = 1; isRest = true;
+    } else {
+      numTxt = String(Math.max(0, Math.round(Number(st.currentRep) || 0)));
+      denTxt = `/ ${targetReps}회`;
+      phaseTxt = `${setNo}세트 진행중`;
+      prog = (st.phase === 'count' && targetReps > 0) ? Math.min(1, Math.max(0, (Number(st.currentRep) || 0) / targetReps)) : 0;
+    }
+    const infoLeft = isTime ? (wNum > 0 ? `${wNum}초` : `${targetReps}회`) : (wNum > 0 ? `${wNum}${unit} × ${targetReps}회` : `${targetReps}회`);
+    const infoTxt = `${infoLeft} · 휴식 ${restSec}초`;
+
+    if (force || ui.num !== numTxt || ui.restCls !== isRest) {
+      ui.num = numTxt; ui.restCls = isRest;
+      const numEl = q('#coach-fs-count-num');
+      coachFsSetText(numEl, numTxt);
+      if (numEl) numEl.classList.toggle('is-rest', isRest);
+    }
+    if (force || ui.den !== denTxt) { ui.den = denTxt; coachFsSetText(q('#coach-fs-count-den'), denTxt); }
+    if (force || ui.phase !== phaseTxt) { ui.phase = phaseTxt; coachFsSetText(q('#coach-fs-phase'), phaseTxt); }
+    if (force || ui.info !== infoTxt) { ui.info = infoTxt; coachFsSetText(q('#coach-fs-info'), infoTxt); }
+    const fill = q('#coach-fs-prog-fill');
+    if (fill) {
+      const frac = Math.round(Math.min(1, Math.max(0, prog)) * 1000) / 1000;
+      if (force || ui.prog !== frac) { ui.prog = frac; fill.style.transform = `scaleX(${frac})`; }
+    }
+    const tempoTxt = `${Number(st.tempoSec).toFixed(1)}초`;
+    if (force || ui.tempo !== tempoTxt) { ui.tempo = tempoTxt; coachFsSetText(q('#coach-fs-tempo-val'), tempoTxt); }
+    const repsTxt = `${targetReps}회`;
+    if (force || ui.reps !== repsTxt) { ui.reps = repsTxt; coachFsSetText(q('#coach-fs-reps-val'), repsTxt); }
+
+    const pulsing = st.phase === 'count' && !st.noCount;
+    const media = q('#coach-fs-media');
+    if (media) {
+      if (force || ui.pulsing !== pulsing) { ui.pulsing = pulsing; media.classList.toggle('is-pulsing', pulsing); }
+      const dur = `${Math.max(1, Number(st.tempoSec) || 2.8)}s`;
+      if (media.style.getPropertyValue('--coach-tempo') !== dur) media.style.setProperty('--coach-tempo', dur);
+    }
+    if (root.dataset.phase !== st.phase) root.dataset.phase = st.phase;
+  }
+
+  function coachFullscreenLoop() {
+    coachFsRaf = null;
+    if (!coachFullscreenOpen) return;
+    try { coachFullscreenPaint(); } catch {}
+    coachFsRaf = requestAnimationFrame(coachFullscreenLoop);
+  }
+  function startCoachFullscreenLoop() {
+    if (!coachFullscreenOpen || coachFsRaf) return;
+    coachFsRaf = requestAnimationFrame(coachFullscreenLoop);
+  }
+  function stopCoachFullscreenLoop() {
+    if (coachFsRaf) { cancelAnimationFrame(coachFsRaf); coachFsRaf = null; }
+  }
+  function openCoachFullscreen() {
+    if (!coachState || !activeWorkout) return;
+    const root = document.getElementById('coach-fullscreen');
+    if (!root) return;
+    coachFullscreenOpen = true;
+    root.classList.remove('hidden');
+    root.setAttribute('aria-hidden', 'false');
+    coachFsRenderedKey = '';
+    coachFullscreenBuild();
+    startCoachFullscreenLoop();
+  }
+  function closeCoachFullscreen() {
+    coachFullscreenOpen = false;
+    stopCoachFullscreenLoop();
+    const root = document.getElementById('coach-fullscreen');
+    if (root) {
+      root.classList.add('hidden');
+      root.setAttribute('aria-hidden', 'true');
+      root.innerHTML = '';
+      delete root.dataset.phase;
+    }
+    coachFsRenderedKey = '';
+    coachFsUi = {};
+  }
+
   window.__ironlogCoach = {
     tempoBase: coachTempoBase,
     effectiveTempo: coachEffectiveTempo,
@@ -1039,6 +1507,15 @@
     voiceKey: coachVoiceKey,
     guideOf: coachGuide,
     repsFor: coachRepsFor,
+    // v65: 전체 화면 코칭 · ⏮⏭ 세트 이동 · 루프 영상 id
+    openFullscreen: openCoachFullscreen,
+    closeFullscreen: closeCoachFullscreen,
+    isFullscreenOpen: () => coachFullscreenOpen,
+    jump: coachJumpTo,
+    next: coachFullscreenNext,
+    prev: coachFullscreenPrev,
+    videoIds: COACH_VIDEO_IDS,
+    addVideoId: (id) => { if (id) COACH_VIDEO_IDS.add(String(id)); },
   };
 
   // ---- APK Update Check (version.json) ----
@@ -2307,9 +2784,13 @@
     }
   }
 
-  // ---- v62: 꾹 눌러 드래그로 운동 순서 변경 (운동 중 로거) ----
-  // 별도 핸들 아이콘 없이 .log-ex-head 빈 공간을 280ms 길게 누른 뒤 위아래로 끌어 옮긴다.
-  // 9px 이상 움직이면 길게 누르기 취소(일반 스크롤 유지), 드래그 중에는 카드 본문을 접어 순서를 한눈에 본다.
+  // ---- v65: 꾹 눌러 드래그로 운동 순서 변경 (운동 중 로거) — 카드 접힘 없이 그대로 스르륵(FLIP) ----
+  // .log-ex-head 빈 공간을 280ms 길게 누른 뒤 위아래로 끌어 옮긴다. (9px 움직이면 길게 누르기 취소 → 평소 스크롤 유지)
+  // - 드래그 카드: 카드 크기·모양·세트 표가 그대로 유지된 채 손가락(clientY)을 실시간으로 따라 translate3d 이동
+  //   (파란 테두리 #3B82F6 + 부드러운 그림자 + z-index 40)
+  // - 형제 카드: 드래그 카드가 다른 카드 중심을 지날 때마다 FLIP(220ms cubic-bezier(0.22,1,0.36,1))으로 스르륵 비켜 준다
+  // - 드롭: 드래그 카드가 새 자리로 180ms 부드럽게 안착한 뒤 순서를 저장·렌더
+  // - 가장자리(72px) 자동 스크롤 + 스크롤 변화량만큼 드래그 카드 dy 보정
   let loggerDragSuppressUntil = 0;
   function wireLoggerExerciseDrag(root) {
     if (!root.__v62LoggerDragGuard) {
@@ -2329,56 +2810,115 @@
     const canDrag = cards.length > 1;
     const HOLD_MS = 280;
     const MOVE_TOL = 9;
+    const FLIP_MS = 220;
+    const FLIP_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
     let pendingCard = null;
     let dragCard = null;
     let holdTimer = null;
     let dragging = false;
     let startX = 0, startY = 0, lastX = 0, lastY = 0;
+    let grabOffset = 0;
+    let dragDy = 0;
     let autoRaf = null;
     let lastTouchTime = 0;
 
-    const clearHold = () => {
-      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
-    };
-    const stopAutoScroll = () => {
-      if (autoRaf) { cancelAnimationFrame(autoRaf); autoRaf = null; }
-    };
+    const clearHold = () => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } };
+    const stopAutoScroll = () => { if (autoRaf) { cancelAnimationFrame(autoRaf); autoRaf = null; } };
     const headOf = (t) => (t && t.closest) ? t.closest('.log-ex-head') : null;
     const isInteractive = (t) => {
       if (!t || !t.closest) return true;
       if (t.closest('button, a, input, select, textarea')) return true;
-      if (t.closest('[data-act="detail"], [data-act="ex-rest"], [data-act="ex-inc"], [data-act="replace"], [data-act="rm-ex"]')) return true;
+      if (t.closest('[data-act="detail"], [data-act="ex-coach"], [data-act="ex-rest"], [data-act="ex-inc"], [data-act="replace"], [data-act="rm-ex"]')) return true;
       return false;
     };
-    const updateDragOrder = (y) => {
+    const translateYOf = (el) => {
+      try {
+        const tf = getComputedStyle(el).transform;
+        if (!tf || tf === 'none') return 0;
+        const m = new DOMMatrixReadOnly(tf);
+        return m.m42 || 0;
+      } catch { return 0; }
+    };
+    // transform을 뺀 레이아웃 기준 카드 중심 — FLIP 중인 카드도 최종 자리 기준으로 비교
+    const layoutMid = (el) => {
+      const r = el.getBoundingClientRect();
+      return r.top - translateYOf(el) + r.height / 2;
+    };
+    const setDragTransform = () => {
+      if (!dragCard) return;
+      dragCard.style.transform = `translate3d(0, ${dragDy}px, 0) scale(1.015)`;
+    };
+    // 손가락 위치에 카드를 실시간으로 딱 붙이기 (DOM 이동·스크롤 후에도 dy 재계산)
+    const syncDragToPointer = (pointerY) => {
+      if (!dragCard) return;
+      const r = dragCard.getBoundingClientRect();
+      const baseTop = r.top - dragDy;
+      dragDy = (pointerY - grabOffset) - baseTop;
+      setDragTransform();
+    };
+    const scheduleSiblingSettle = (c) => {
+      if (c.__flipRaf) cancelAnimationFrame(c.__flipRaf);
+      clearTimeout(c.__flipClear);
+      c.__flipRaf = requestAnimationFrame(() => {
+        c.__flipRaf = null;
+        c.style.transition = `transform ${FLIP_MS}ms ${FLIP_EASE}`;
+        c.style.transform = 'translate3d(0, 0, 0)';
+        c.__flipClear = setTimeout(() => {
+          if (!c.classList.contains('is-dragging')) { c.style.transition = ''; c.style.transform = ''; }
+        }, FLIP_MS + 40);
+      });
+    };
+    // FLIP: DOM 이동 전 형제 카드 위치 기록 → 이동 → 즉시 역보정(transition none) → 다음 프레임에 transition으로 0까지 스르륵
+    const moveDragCardWithFlip = (insertFn) => {
+      const others = cards.filter(c => c !== dragCard && c.isConnected);
+      const beforeTops = new Map();
+      others.forEach(c => beforeTops.set(c, c.getBoundingClientRect().top));
+      insertFn();
+      others.forEach(c => {
+        const curTy = translateYOf(c);
+        const newLayoutTop = c.getBoundingClientRect().top - curTy;
+        const delta = beforeTops.get(c) - newLayoutTop;
+        if (Math.abs(delta) < 0.5) return;
+        clearTimeout(c.__flipClear);
+        if (c.__flipRaf) { cancelAnimationFrame(c.__flipRaf); c.__flipRaf = null; }
+        c.style.transition = 'none';
+        c.style.transform = `translate3d(0, ${delta}px, 0)`;
+        scheduleSiblingSettle(c);
+      });
+      syncDragToPointer(lastY);
+      void bodyEl.offsetWidth; // 역보정 상태를 즉시 반영해 transition이 확실히 시작되게 함
+    };
+    const updateDragOrder = (pointerY) => {
       if (!dragging || !dragCard) return;
-      const others = cards.filter(c => c !== dragCard);
-      let ref = null;
-      let after = false;
+      const others = cards.filter(c => c !== dragCard && c.isConnected);
+      if (!others.length) return;
+      let target = null;
+      let before = true;
       for (const c of others) {
-        const r = c.getBoundingClientRect();
-        if (y < r.top + r.height / 2) { ref = c; after = false; break; }
-        ref = c; after = true;
+        if (pointerY < layoutMid(c)) { target = c; before = true; break; }
       }
-      if (!ref) return;
-      if (after) {
-        if (ref.nextElementSibling !== dragCard) ref.after(dragCard);
-      } else if (ref.previousElementSibling !== dragCard) {
-        ref.before(dragCard);
-      }
+      if (!target) { target = others[others.length - 1]; before = false; }
+      const already = before ? (dragCard.nextElementSibling === target) : (target.nextElementSibling === dragCard);
+      if (already) return;
+      moveDragCardWithFlip(() => { if (before) target.before(dragCard); else target.after(dragCard); });
     };
     const autoScrollStep = () => {
       autoRaf = null;
       if (!dragging || !dragCard) return;
       const r = bodyEl.getBoundingClientRect();
-      const EDGE = 76;
-      let dy = 0;
-      if (lastY < r.top + EDGE) dy = -Math.min(22, Math.max(8, Math.round((r.top + EDGE - lastY) / 3)));
-      else if (lastY > r.bottom - EDGE) dy = Math.min(22, Math.max(8, Math.round((lastY - (r.bottom - EDGE)) / 3)));
-      if (dy !== 0) {
-        const before = bodyEl.scrollTop;
-        bodyEl.scrollTop = before + dy;
-        if (bodyEl.scrollTop !== before) updateDragOrder(lastY);
+      const EDGE = 72;
+      let speed = 0;
+      if (lastY < r.top + EDGE) speed = -Math.min(16, Math.max(5, Math.round((r.top + EDGE - lastY) / 4)));
+      else if (lastY > r.bottom - EDGE) speed = Math.min(16, Math.max(5, Math.round((lastY - (r.bottom - EDGE)) / 4)));
+      if (speed !== 0) {
+        const beforeScroll = bodyEl.scrollTop;
+        bodyEl.scrollTop = beforeScroll + speed;
+        const delta = bodyEl.scrollTop - beforeScroll;
+        if (delta !== 0) {
+          dragDy += delta; // 스크롤 변화량만큼 드래그 카드 dy 보정 (화면상 손가락 위치 유지)
+          setDragTransform();
+          updateDragOrder(lastY);
+        }
       }
       autoRaf = requestAnimationFrame(autoScrollStep);
     };
@@ -2387,32 +2927,64 @@
       dragging = true;
       dragCard = card;
       pendingCard = null;
+      const r = card.getBoundingClientRect();
+      grabOffset = lastY - r.top;
+      dragDy = 0;
+      card.classList.remove('is-settling');
       card.classList.add('is-dragging');
-      document.body.classList.add('logger-reorder-mode');
+      document.body.classList.add('logger-drag-active');
+      setDragTransform();
       try { if (navigator.vibrate) navigator.vibrate(15); } catch {}
       try { const sel = window.getSelection && window.getSelection(); if (sel && sel.removeAllRanges) sel.removeAllRanges(); } catch {}
-      updateDragOrder(lastY);
       if (autoRaf == null) autoRaf = requestAnimationFrame(autoScrollStep);
     };
     const finishDrag = () => {
       clearHold();
       stopAutoScroll();
-      document.body.classList.remove('logger-reorder-mode');
+      document.body.classList.remove('logger-drag-active');
       if (!dragging) { pendingCard = null; return; }
       const card = dragCard;
       dragging = false;
       dragCard = null;
       pendingCard = null;
-      if (card) card.classList.remove('is-dragging');
-      const order = Array.from(bodyEl.querySelectorAll('.log-ex-card[data-ex-card]')).map(c => Number(c.dataset.exCard));
       loggerDragSuppressUntil = Date.now() + 250;
-      if (order.length === activeWorkout.exercises.length && order.some((v, i) => v !== i)) {
-        const prev = activeWorkout.exercises;
-        activeWorkout.exercises = order.map(i => prev[i]);
-        saveActive();
-        syncActiveNotification();
-        renderLogger();
-      }
+      if (!card) return;
+      // 드롭: 파란 테두리 유지한 채 새 자리로 180ms 부드럽게 안착
+      card.classList.remove('is-dragging');
+      card.classList.add('is-settling');
+      card.style.transition = `transform 180ms ${FLIP_EASE}, box-shadow 180ms ease, outline-color 180ms ease`;
+      card.style.transform = 'translate3d(0, 0, 0) scale(1)';
+      setTimeout(() => {
+        card.classList.remove('is-settling');
+        card.style.transition = '';
+        card.style.transform = '';
+        const order = Array.from(bodyEl.querySelectorAll('.log-ex-card[data-ex-card]')).map(c => Number(c.dataset.exCard));
+        if (order.length === activeWorkout.exercises.length && order.some((v, i) => v !== i)) {
+          const prev = activeWorkout.exercises;
+          const coachedItem = (coachState && prev[coachState.exIdx]) ? prev[coachState.exIdx] : null;
+          const coachedSetIdx = (coachState && Number.isInteger(coachState.setIdx)) ? coachState.setIdx : null;
+          const restedItem = (restState && Number.isInteger(restState.exIdx)) ? prev[restState.exIdx] : null;
+          activeWorkout.exercises = order.map(i => prev[i]);
+          saveActive();
+          syncActiveNotification();
+          if (restedItem && restState) {
+            const ri = activeWorkout.exercises.indexOf(restedItem);
+            if (ri >= 0) restState.exIdx = ri;
+          }
+          renderLogger();
+          if (coachState && coachedItem) {
+            const ni = activeWorkout.exercises.indexOf(coachedItem);
+            if (ni >= 0 && ni !== coachState.exIdx) {
+              // 코칭 중 카드 순서가 바뀌면 같은 종목을 계속 코칭하도록 새 인덱스로 세션을 이어 붙인다
+              const tgt = coachedSetIdx != null
+                ? coachedSetIdx
+                : ((coachPickIncompleteSet(coachedItem) || { setIdx: 0 }).setIdx);
+              if (coachedItem.sets && coachedItem.sets[tgt]) coachJumpTo(ni, tgt);
+              else { coachState.exIdx = ni; coachState.exId = coachedItem.id; }
+            }
+          }
+        }
+      }, 190);
     };
     const beginPending = (card, x, y) => {
       if (dragging) return;
@@ -2426,6 +2998,16 @@
       }, HOLD_MS);
     };
     const movedBeyondTol = (x, y) => Math.abs(x - startX) >= MOVE_TOL || Math.abs(y - startY) >= MOVE_TOL;
+    const onPointerMove = (x, y) => {
+      lastX = x; lastY = y;
+      if (!dragging) {
+        if (holdTimer !== null && movedBeyondTol(x, y)) { clearHold(); pendingCard = null; }
+        return false;
+      }
+      syncDragToPointer(y);
+      updateDragOrder(y);
+      return true;
+    };
 
     cards.forEach(card => {
       const head = card.querySelector('.log-ex-head');
@@ -2447,16 +3029,8 @@
       card.addEventListener('touchmove', (e) => {
         if (!e.touches || !e.touches.length) return;
         const t = e.touches[0];
-        lastX = t.clientX; lastY = t.clientY;
-        if (!dragging) {
-          if (holdTimer !== null && movedBeyondTol(t.clientX, t.clientY)) {
-            clearHold();
-            pendingCard = null;
-          }
-          return;
-        }
-        if (e.cancelable) e.preventDefault();
-        updateDragOrder(lastY);
+        const moved = onPointerMove(t.clientX, t.clientY);
+        if (moved && e.cancelable) e.preventDefault();
       }, { passive: false });
       card.addEventListener('touchend', (e) => {
         lastTouchTime = Date.now();
@@ -2480,18 +3054,7 @@
         if (loggerDragSuppressUntil && Date.now() < loggerDragSuppressUntil && Date.now() - lastTouchTime < 900) return;
         if (!headOf(e.target) || isInteractive(e.target)) return;
         beginPending(card, e.clientX, e.clientY);
-        const onMove = (ev) => {
-          lastX = ev.clientX; lastY = ev.clientY;
-          if (!dragging) {
-            if (holdTimer !== null && movedBeyondTol(ev.clientX, ev.clientY)) {
-              clearHold();
-              pendingCard = null;
-            }
-            return;
-          }
-          ev.preventDefault();
-          updateDragOrder(lastY);
-        };
+        const onMove = (ev) => { if (onPointerMove(ev.clientX, ev.clientY)) ev.preventDefault(); };
         const onUp = () => {
           window.removeEventListener('mousemove', onMove);
           window.removeEventListener('mouseup', onUp);
@@ -2623,9 +3186,10 @@
           </div>
           ${isCoachActive ? `
             <div class="coach-bar" data-coach-bar="${exIdx}">
-              <div class="coach-bar-info">
+              <div class="coach-bar-info" data-act="coach-expand" role="button" tabindex="0" title="전체 화면 코칭으로 보기">
                 <span class="coach-bar-title">🔊 AI PT쌤 코칭 중</span>
                 <span class="coach-bar-sub" data-coach-rest-left>${esc(coachPhaseText)}</span>
+                <span class="coach-bar-expand">⤢ 전체 화면</span>
               </div>
               <div class="coach-bar-actions">
                 <div class="coach-ctl-group" role="group" aria-label="템포 조절">
@@ -2738,6 +3302,13 @@
       }
       const coachBarEl = card.querySelector('[data-coach-bar]');
       if (coachBarEl) {
+        // v65: 최소화된 전체 화면 코칭을 코치 바 탭으로 다시 열기
+        const expandEl = coachBarEl.querySelector('[data-act="coach-expand"]');
+        if (expandEl) expandEl.onclick = (ev) => { ev.stopPropagation(); openCoachFullscreen(); };
+        coachBarEl.addEventListener('click', (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+          openCoachFullscreen();
+        });
         coachBarEl.querySelectorAll('[data-act="coach-tempo"]').forEach(b => {
           b.onclick = (ev) => {
             ev.stopPropagation();
@@ -3643,8 +4214,9 @@
         ? { id: tpl.id, name: tpl.name, exercises: tpl.exercises.slice(), isNew: false }
         : { id: uid('tpl_'), name: '', exercises: [], isNew: true });
 
-    // v62: 루틴 편집 — 각 운동 행의 빈 공간을 꾹 눌러(280ms) 위아래로 끌어 순서 변경
-    // 드롭 시 draft.exercises 순서를 확정하고 DOM의 data-ex-row·data-rm 인덱스를 갱신한다.
+    // v65: 루틴 편집 — 각 운동 행의 빈 공간을 꾹 눌러(280ms) 위아래로 끌어 순서 변경
+    // 로거와 동일하게 손가락 추적 translate3d + 형제 행 FLIP(220ms) 스르륵 교체 + 가장자리 자동 스크롤.
+    // 드롭 시 행이 새 자리로 180ms 안착한 뒤 draft.exercises 순서를 확정하고 data-ex-row·data-rm 인덱스를 갱신한다.
     function wireTplRowDrag(body) {
       if (!body.__v62TplDragGuard) {
         body.__v62TplDragGuard = true;
@@ -3660,37 +4232,99 @@
       if (rows.length < 2) return;
       const scroller = body;
       const HOLD_MS = 280, MOVE_TOL = 9;
+      const FLIP_MS = 220;
+      const FLIP_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
       let pendingRow = null, dragRow = null, holdTimer = null, dragging = false;
       let startX = 0, startY = 0, lastX = 0, lastY = 0, autoRaf = null, lastTouchTime = 0;
+      let grabOffset = 0, dragDy = 0;
 
       const clearHold = () => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } };
       const stopAuto = () => { if (autoRaf) { cancelAnimationFrame(autoRaf); autoRaf = null; } };
       const isInteractive = (t) => !!(t && t.closest && t.closest('button, a, input, select, textarea, [data-rm]'));
-      const updateDragOrder = (y) => {
+      const translateYOf = (el) => {
+        try {
+          const tf = getComputedStyle(el).transform;
+          if (!tf || tf === 'none') return 0;
+          const m = new DOMMatrixReadOnly(tf);
+          return m.m42 || 0;
+        } catch { return 0; }
+      };
+      const layoutMid = (el) => {
+        const r = el.getBoundingClientRect();
+        return r.top - translateYOf(el) + r.height / 2;
+      };
+      const setRowTransform = () => {
+        if (!dragRow) return;
+        dragRow.style.transform = `translate3d(0, ${dragDy}px, 0) scale(1.015)`;
+      };
+      const syncToPointer = (pointerY) => {
+        if (!dragRow) return;
+        const r = dragRow.getBoundingClientRect();
+        const baseTop = r.top - dragDy;
+        dragDy = (pointerY - grabOffset) - baseTop;
+        setRowTransform();
+      };
+      const scheduleSettle = (r) => {
+        if (r.__flipRaf) cancelAnimationFrame(r.__flipRaf);
+        clearTimeout(r.__flipClear);
+        r.__flipRaf = requestAnimationFrame(() => {
+          r.__flipRaf = null;
+          r.style.transition = `transform ${FLIP_MS}ms ${FLIP_EASE}`;
+          r.style.transform = 'translate3d(0, 0, 0)';
+          r.__flipClear = setTimeout(() => {
+            if (!r.classList.contains('tpl-ex-dragging')) { r.style.transition = ''; r.style.transform = ''; }
+          }, FLIP_MS + 40);
+        });
+      };
+      const moveRowWithFlip = (insertFn) => {
+        const others = rows.filter(r => r !== dragRow && r.isConnected);
+        const beforeTops = new Map();
+        others.forEach(r => beforeTops.set(r, r.getBoundingClientRect().top));
+        insertFn();
+        others.forEach(r => {
+          const curTy = translateYOf(r);
+          const newLayoutTop = r.getBoundingClientRect().top - curTy;
+          const delta = beforeTops.get(r) - newLayoutTop;
+          if (Math.abs(delta) < 0.5) return;
+          clearTimeout(r.__flipClear);
+          if (r.__flipRaf) { cancelAnimationFrame(r.__flipRaf); r.__flipRaf = null; }
+          r.style.transition = 'none';
+          r.style.transform = `translate3d(0, ${delta}px, 0)`;
+          scheduleSettle(r);
+        });
+        syncToPointer(lastY);
+        void scroller.offsetWidth;
+      };
+      const updateDragOrder = (pointerY) => {
         if (!dragging || !dragRow) return;
-        const others = rows.filter(r => r !== dragRow);
-        let ref = null, after = false;
+        const others = rows.filter(r => r !== dragRow && r.isConnected);
+        if (!others.length) return;
+        let target = null, before = true;
         for (const r of others) {
-          const rc = r.getBoundingClientRect();
-          if (y < rc.top + rc.height / 2) { ref = r; after = false; break; }
-          ref = r; after = true;
+          if (pointerY < layoutMid(r)) { target = r; before = true; break; }
         }
-        if (!ref) return;
-        if (after) { if (ref.nextElementSibling !== dragRow) ref.after(dragRow); }
-        else if (ref.previousElementSibling !== dragRow) ref.before(dragRow);
+        if (!target) { target = others[others.length - 1]; before = false; }
+        const already = before ? (dragRow.nextElementSibling === target) : (target.nextElementSibling === dragRow);
+        if (already) return;
+        moveRowWithFlip(() => { if (before) target.before(dragRow); else target.after(dragRow); });
       };
       const autoStep = () => {
         autoRaf = null;
         if (!dragging || !dragRow) return;
         const rr = scroller.getBoundingClientRect();
-        const EDGE = 64;
-        let dy = 0;
-        if (lastY < rr.top + EDGE) dy = -Math.min(20, Math.max(8, Math.round((rr.top + EDGE - lastY) / 3)));
-        else if (lastY > rr.bottom - EDGE) dy = Math.min(20, Math.max(8, Math.round((lastY - (rr.bottom - EDGE)) / 3)));
-        if (dy !== 0) {
-          const before = scroller.scrollTop;
-          scroller.scrollTop = before + dy;
-          if (scroller.scrollTop !== before) updateDragOrder(lastY);
+        const EDGE = 72;
+        let speed = 0;
+        if (lastY < rr.top + EDGE) speed = -Math.min(16, Math.max(5, Math.round((rr.top + EDGE - lastY) / 4)));
+        else if (lastY > rr.bottom - EDGE) speed = Math.min(16, Math.max(5, Math.round((lastY - (rr.bottom - EDGE)) / 4)));
+        if (speed !== 0) {
+          const beforeScroll = scroller.scrollTop;
+          scroller.scrollTop = beforeScroll + speed;
+          const delta = scroller.scrollTop - beforeScroll;
+          if (delta !== 0) {
+            dragDy += delta;
+            setRowTransform();
+            updateDragOrder(lastY);
+          }
         }
         autoRaf = requestAnimationFrame(autoStep);
       };
@@ -3699,11 +4333,15 @@
         dragging = true;
         dragRow = row;
         pendingRow = null;
+        const r = row.getBoundingClientRect();
+        grabOffset = lastY - r.top;
+        dragDy = 0;
+        row.classList.remove('tpl-ex-settling');
         row.classList.add('tpl-ex-dragging');
         document.body.classList.add('tpl-ex-reordering');
+        setRowTransform();
         try { if (navigator.vibrate) navigator.vibrate(15); } catch {}
         try { const sel = window.getSelection && window.getSelection(); if (sel && sel.removeAllRanges) sel.removeAllRanges(); } catch {}
-        updateDragOrder(lastY);
         if (autoRaf == null) autoRaf = requestAnimationFrame(autoStep);
       };
       const finishDrag = () => {
@@ -3715,19 +4353,28 @@
         dragging = false;
         dragRow = null;
         pendingRow = null;
-        if (row) row.classList.remove('tpl-ex-dragging');
         body.__v62TplDragSuppressUntil = Date.now() + 250;
-        const order = Array.from(body.querySelectorAll('.tpl-ex-row[data-ex-row]')).map(r => Number(r.dataset.exRow));
-        if (order.length === draft.exercises.length && order.some((v, i) => v !== i)) {
-          const next = order.map(i => draft.exercises[i]);
-          draft.exercises.length = 0;
-          draft.exercises.push(...next);
-          body.querySelectorAll('.tpl-ex-row[data-ex-row]').forEach((r, i) => {
-            r.dataset.exRow = String(i);
-            const rm = r.querySelector('button[data-rm]');
-            if (rm) rm.dataset.rm = String(i);
-          });
-        }
+        if (!row) return;
+        row.classList.remove('tpl-ex-dragging');
+        row.classList.add('tpl-ex-settling');
+        row.style.transition = `transform 180ms ${FLIP_EASE}, box-shadow 180ms ease, outline-color 180ms ease`;
+        row.style.transform = 'translate3d(0, 0, 0) scale(1)';
+        setTimeout(() => {
+          row.classList.remove('tpl-ex-settling');
+          row.style.transition = '';
+          row.style.transform = '';
+          const order = Array.from(body.querySelectorAll('.tpl-ex-row[data-ex-row]')).map(r => Number(r.dataset.exRow));
+          if (order.length === draft.exercises.length && order.some((v, i) => v !== i)) {
+            const next = order.map(i => draft.exercises[i]);
+            draft.exercises.length = 0;
+            draft.exercises.push(...next);
+            body.querySelectorAll('.tpl-ex-row[data-ex-row]').forEach((r, i) => {
+              r.dataset.exRow = String(i);
+              const rm = r.querySelector('button[data-rm]');
+              if (rm) rm.dataset.rm = String(i);
+            });
+          }
+        }, 190);
       };
       const begin = (row, x, y) => {
         if (dragging) return;
@@ -3741,6 +4388,16 @@
         }, HOLD_MS);
       };
       const beyond = (x, y) => Math.abs(x - startX) >= MOVE_TOL || Math.abs(y - startY) >= MOVE_TOL;
+      const onPointerMove = (x, y) => {
+        lastX = x; lastY = y;
+        if (!dragging) {
+          if (holdTimer !== null && beyond(x, y)) { clearHold(); pendingRow = null; }
+          return false;
+        }
+        syncToPointer(y);
+        updateDragOrder(y);
+        return true;
+      };
 
       rows.forEach(row => {
         row.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -3756,13 +4413,8 @@
         row.addEventListener('touchmove', (e) => {
           if (!e.touches || !e.touches.length) return;
           const t = e.touches[0];
-          lastX = t.clientX; lastY = t.clientY;
-          if (!dragging) {
-            if (holdTimer !== null && beyond(t.clientX, t.clientY)) { clearHold(); pendingRow = null; }
-            return;
-          }
-          if (e.cancelable) e.preventDefault();
-          updateDragOrder(lastY);
+          const moved = onPointerMove(t.clientX, t.clientY);
+          if (moved && e.cancelable) e.preventDefault();
         }, { passive: false });
         row.addEventListener('touchend', (e) => {
           lastTouchTime = Date.now();
@@ -3779,15 +4431,7 @@
           if (body.__v62TplDragSuppressUntil && Date.now() < body.__v62TplDragSuppressUntil && Date.now() - lastTouchTime < 900) return;
           if (isInteractive(e.target)) return;
           begin(row, e.clientX, e.clientY);
-          const onMove = (ev) => {
-            lastX = ev.clientX; lastY = ev.clientY;
-            if (!dragging) {
-              if (holdTimer !== null && beyond(ev.clientX, ev.clientY)) { clearHold(); pendingRow = null; }
-              return;
-            }
-            ev.preventDefault();
-            updateDragOrder(lastY);
-          };
+          const onMove = (ev) => { if (onPointerMove(ev.clientX, ev.clientY)) ev.preventDefault(); };
           const onUp = () => {
             window.removeEventListener('mousemove', onMove);
             window.removeEventListener('mouseup', onUp);
@@ -10662,6 +11306,12 @@
         }
         closeSheet();
         renderApp();
+        return true;
+      }
+
+      // 2.5) v65: 전체 화면 코칭이 열려 있으면 최소화(오버레이만 닫고 코칭은 계속)
+      if (coachFullscreenOpen) {
+        closeCoachFullscreen();
         return true;
       }
 

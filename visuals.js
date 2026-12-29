@@ -461,6 +461,12 @@
     </div>`;
   };
 
+  // v65: 전체 화면 코칭에서 종목 일러스트 경로 판별 (없으면 null → 벡터 다이어그램 폴백)
+  window.exImgSrcFor = function (ex) {
+    const id = resolveExImgId(ex);
+    return id ? exImgSrc(id) : null;
+  };
+
   window.renderExHeroVisual = function (ex) {
     const info = window.getExVisualInfo(ex);
     const isCardio = (ex && ex.part === 'cardio');

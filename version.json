@@ -1,6 +1,6 @@
 {
-  "versionCode": 64,
-  "versionName": "1.1.62",
+  "versionCode": 65,
+  "versionName": "1.1.63",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "AI PT쌤 연속 핸즈프리 코칭(세트 자동 완료 체크·휴식 안내·다음 세트 자동 진행·코칭 횟수 조절) + 목소리 일관성·음성 겹침 수정 + 설정 스크롤 유지"
+  "notes": "파란색 전체 화면 AI PT쌤 코칭(실시간 자막·템포/횟수·이전/다음 세트) + 카드 그대로 스르륵(FLIP) 드래그 운동 순서 변경"
 }

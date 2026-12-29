@@ -3554,36 +3554,37 @@ body.diet-meal-dragging { user-select: none; -webkit-user-select: none; }
   user-select: none;
 }
 .log-ex-card {
-  transition: transform .12s ease, box-shadow .12s ease, outline-color .12s ease;
+  transition: box-shadow .12s ease, outline-color .12s ease;
 }
-body.logger-reorder-mode {
+/* v65: 카드 접힘/별도 모드 없이 — 꾹 누른 카드가 원래 크기·모습 그대로 손가락을 따라 스르륵(FLIP) 이동 */
+body.logger-drag-active {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
 }
-body.logger-reorder-mode input,
-body.logger-reorder-mode textarea {
+body.logger-drag-active input,
+body.logger-drag-active textarea {
   -webkit-user-select: text;
   user-select: text;
 }
-/* 드래그 모드 동안 카드 본문을 접어 썸네일+제목+기구 헤더만 보여 순서를 한눈에 본다 */
-body.logger-reorder-mode .log-ex-card {
-  padding: 9px 10px;
-  margin-bottom: 8px;
-}
-body.logger-reorder-mode .log-ex-card > :not(.log-ex-head) { display: none !important; }
-body.logger-reorder-mode .log-ex-head { padding: 0 4px; align-items: center; }
-body.logger-reorder-mode .log-ex-pills,
-body.logger-reorder-mode .log-ex-head .icon-btn { display: none; }
 .log-ex-card.is-dragging {
   position: relative;
-  z-index: 30;
-  transform: scale(1.02);
-  outline: 2px solid var(--accent);
+  z-index: 40;
+  outline: 2px solid #3B82F6;
   outline-offset: 1px;
-  box-shadow: 0 12px 28px rgb(0 0 0 / .38);
+  box-shadow: 0 14px 34px rgb(37 99 235 / .30), 0 12px 28px rgb(0 0 0 / .38);
   background: var(--card);
-  opacity: .97;
+  transition: none !important;
+  will-change: transform;
+}
+.log-ex-card.is-settling {
+  position: relative;
+  z-index: 40;
+  outline: 2px solid #3B82F6;
+  outline-offset: 1px;
+  box-shadow: 0 12px 30px rgb(37 99 235 / .24), 0 10px 24px rgb(0 0 0 / .34);
+  background: var(--card);
+  will-change: transform;
 }
 /* 루틴 편집 모달 — 운동 행 빈 공간을 길게 눌러 위아래로 끌어 순서 변경 */
 .tpl-ex-row {
@@ -3598,20 +3599,30 @@ body.logger-reorder-mode .log-ex-head .icon-btn { display: none; }
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-  transition: transform .12s ease, box-shadow .12s ease, outline-color .12s ease;
+  transition: box-shadow .12s ease, outline-color .12s ease;
 }
 .tpl-ex-info { min-width: 0; }
 .tpl-ex-name { font-size: 14px; font-weight: 650; }
 .tpl-ex-sub { font-size: 11.5px; color: var(--quiet); }
+/* v65: 루틴 편집 행도 카드 그대로 손가락 추적 + FLIP 스르륵 */
 .tpl-ex-row.tpl-ex-dragging {
   position: relative;
-  z-index: 30;
-  transform: scale(1.02);
-  outline: 2px solid var(--accent);
+  z-index: 40;
+  outline: 2px solid #3B82F6;
   outline-offset: 1px;
-  box-shadow: 0 10px 24px rgb(0 0 0 / .34);
+  box-shadow: 0 12px 28px rgb(37 99 235 / .28), 0 10px 24px rgb(0 0 0 / .34);
   background: var(--card);
-  opacity: .97;
+  transition: none !important;
+  will-change: transform;
+}
+.tpl-ex-row.tpl-ex-settling {
+  position: relative;
+  z-index: 40;
+  outline: 2px solid #3B82F6;
+  outline-offset: 1px;
+  box-shadow: 0 10px 24px rgb(37 99 235 / .24), 0 10px 24px rgb(0 0 0 / .30);
+  background: var(--card);
+  will-change: transform;
 }
 body.tpl-ex-reordering {
   -webkit-touch-callout: none;
@@ -3642,6 +3653,220 @@ body.tpl-ex-reordering {
 .ex-guide-head + .ex-guide-row { border-top: none; padding-top: 2px; }
 .ex-guide-label { flex: 0 0 58px; font-size: 12px; font-weight: 700; color: var(--quiet); }
 .ex-guide-text { flex: 1; font-size: 12.5px; line-height: 1.55; color: var(--text); }
+
+
+/* ===================== v65: 파란색 전체 화면 AI PT쌤 코칭 ===================== */
+.coach-bar-info { cursor: pointer; }
+.coach-bar-expand { font-size: 11px; font-weight: 750; color: #60A5FA; white-space: nowrap; flex-shrink: 0; }
+#coach-fullscreen {
+  --coach-blue: #60A5FA;
+  --coach-blue-deep: #2563EB;
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--text);
+  background:
+    radial-gradient(120% 55% at 50% 42%, rgb(59 130 246 / .17) 0%, rgb(16 17 20 / 0) 68%),
+    var(--ground);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+:root[data-theme="light"] #coach-fullscreen { --coach-blue: #2563EB; --coach-blue-deep: #1D4ED8; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) #coach-fullscreen { --coach-blue: #2563EB; --coach-blue-deep: #1D4ED8; }
+}
+.coach-fs-inner {
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  height: 100%;
+  padding: 16px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.coach-fs-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  flex-shrink: 0;
+}
+.coach-fs-top-left { display: flex; align-items: center; gap: 12px; }
+.coach-fs-circle {
+  width: 36px; height: 36px;
+  border-radius: 50%;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  color: var(--text);
+  display: grid; place-items: center;
+  font-size: 18px; font-weight: 800; line-height: 1;
+  flex-shrink: 0;
+}
+#coach-fs-detail { font-size: 14px; letter-spacing: 1px; }
+.coach-fs-timer {
+  font-size: 16px; font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .3px;
+  color: var(--text);
+  opacity: .92;
+}
+.coach-fs-voice {
+  display: flex; align-items: center; gap: 7px;
+  padding: 5px 6px 5px 13px;
+  border-radius: 999px;
+  background: rgb(59 130 246 / .16);
+  border: 1px solid rgb(96 165 250 / .45);
+  color: var(--coach-blue);
+  font-size: 12.5px; font-weight: 800;
+}
+.coach-fs-voice-dot {
+  width: 24px; height: 24px; border-radius: 50%;
+  background: #3B82F6; color: #FFFFFF;
+  display: grid; place-items: center;
+  font-size: 12px;
+}
+.coach-fs-title-row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+  margin-bottom: 4px;
+  flex-shrink: 0;
+}
+.coach-fs-title-wrap { min-width: 0; }
+.coach-fs-ex-title {
+  font-size: 23px; font-weight: 800; letter-spacing: -.4px; line-height: 1.22;
+  color: var(--text);
+}
+.coach-fs-ex-sub { font-size: 12.5px; color: var(--quiet); margin-top: 3px; font-weight: 600; }
+.coach-fs-side { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+.coach-fs-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 6px 0 4px;
+}
+.coach-fs-media {
+  position: relative;
+  width: clamp(190px, 64vw, 256px);
+  aspect-ratio: 1 / 1;
+  border-radius: 26px;
+  background: #FFFFFF;
+  display: grid; place-items: center;
+  overflow: hidden;
+  flex-shrink: 0;
+  box-shadow: 0 22px 48px rgb(0 0 0 / .42), 0 0 0 2px rgb(59 130 246 / .40), 0 0 34px rgb(59 130 246 / .18);
+}
+.coach-fs-media img {
+  width: 100%; height: 100%; object-fit: contain; display: block; background: #FFFFFF;
+  transform-origin: center;
+}
+.coach-fs-video {
+  position: absolute; inset: 0; z-index: 2;
+  width: 100%; height: 100%; object-fit: contain; display: block; background: #FFFFFF;
+  transform-origin: center;
+}
+.coach-fs-svg { width: 88%; height: 88%; display: grid; place-items: center; }
+.coach-fs-media.is-pulsing img,
+.coach-fs-media.is-pulsing .coach-fs-video {
+  animation: coach-fs-pulse var(--coach-tempo, 2.8s) ease-in-out infinite;
+}
+@keyframes coach-fs-pulse {
+  0%, 100% { transform: scale(1); filter: brightness(1); }
+  50% { transform: scale(1.028); filter: brightness(1.045); }
+}
+.coach-fs-badge {
+  position: absolute; bottom: 10px; right: 10px; z-index: 3;
+  background: rgb(16 17 20 / .78); color: #F4F5F7;
+  font-size: 10.5px; font-weight: 700;
+  padding: 4px 8px; border-radius: 999px;
+}
+.coach-fs-caption {
+  width: 100%;
+  min-height: 52px;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 11px 14px;
+  display: flex; align-items: center; justify-content: center;
+  text-align: center;
+  font-size: 13.5px; line-height: 1.5; font-weight: 650;
+  color: var(--text);
+  flex-shrink: 0;
+}
+.coach-fs-count-block { text-align: center; flex-shrink: 0; margin-bottom: 10px; }
+.coach-fs-count-main { display: flex; align-items: baseline; justify-content: center; gap: 6px; min-height: 64px; }
+.coach-fs-count-num {
+  font-size: clamp(54px, 17vw, 72px);
+  font-weight: 900; line-height: .95; letter-spacing: -2px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 28px rgb(59 130 246 / .35);
+  transition: font-size .15s ease;
+}
+.coach-fs-count-num.is-rest { font-size: clamp(44px, 14vw, 60px); letter-spacing: -1px; }
+.coach-fs-count-den { font-size: 22px; font-weight: 800; color: var(--coach-blue); }
+.coach-fs-meta {
+  margin-top: 6px;
+  font-size: 13px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center; gap: 7px; flex-wrap: wrap;
+}
+.coach-fs-phase { color: var(--coach-blue); }
+.coach-fs-sep { color: var(--faint); }
+.coach-fs-info { color: var(--quiet); }
+.coach-fs-prog {
+  width: 100%; height: 6px; border-radius: 999px;
+  background: var(--fill); overflow: hidden; margin-top: 10px;
+}
+.coach-fs-prog-fill {
+  width: 100%; height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, #2563EB, #60A5FA);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+  box-shadow: 0 0 12px rgb(59 130 246 / .55);
+}
+.coach-fs-adjust { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; flex-shrink: 0; }
+.coach-fs-adj-card {
+  background: var(--fill);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 7px 9px;
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+}
+.coach-fs-adj-btn {
+  width: 30px; height: 30px; border-radius: 10px;
+  background: rgb(128 128 128 / .16);
+  color: var(--text);
+  display: grid; place-items: center;
+  font-size: 16px; font-weight: 800; line-height: 1;
+  flex-shrink: 0;
+}
+.coach-fs-adj-val { text-align: center; min-width: 0; }
+.coach-fs-adj-v { font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.coach-fs-adj-l { font-size: 10px; color: var(--quiet); margin-top: 1px; font-weight: 600; white-space: nowrap; }
+.coach-fs-controls { display: grid; grid-template-columns: 1fr 1.28fr 1fr; gap: 10px; flex-shrink: 0; }
+.coach-fs-ctrl-btn {
+  height: 50px; border-radius: 17px;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  color: var(--text);
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  font-size: 12.5px; font-weight: 800;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+.coach-fs-ctrl-btn .ar { font-size: 14px; line-height: 1; }
+.coach-fs-ctrl-btn.stop {
+  background: var(--key); color: var(--on-key); border-color: transparent;
+  font-size: 14px;
+}
 
 </style>
 </head>
@@ -3706,6 +3931,7 @@ body.tpl-ex-reordering {
 <div id="mini-bar" class="mini-workout-bar hidden"></div>
 <div id="logger-root" class="logger-overlay hidden"></div>
 <div id="rest-bar" class="rest-bar hidden"></div>
+<div id="coach-fullscreen" class="coach-fullscreen hidden" role="dialog" aria-modal="true" aria-label="AI PT쌤 전체 화면 코칭" aria-hidden="true"></div>
 <div id="sheet-root"></div>
 <div id="toast" class="toast" aria-live="polite"></div>
 <input type="file" id="csv-file-input" accept=".csv,text/csv" class="hidden">
