@@ -17,8 +17,8 @@
   const KEY_SETTINGS = 'wt_settings';
   const KEY_CYCLE = 'wt_cycle_data';
   const KEY_TPL_DELETED = 'wt_tpl_deleted';
-  const APP_VERSION_CODE = 61;
-  const APP_VERSION_NAME = '1.1.59';
+  const APP_VERSION_CODE = 62;
+  const APP_VERSION_NAME = '1.1.60';
   const VERSION_JSON_URL = 'https://mjt971015.github.io/IRONLOG/version.json';
   const KEY_UPDATE_DISMISSED = 'wt_update_dismissed_ver';
 
@@ -1608,6 +1608,202 @@
     }
   }
 
+  // ---- v62: 꾹 눌러 드래그로 운동 순서 변경 (운동 중 로거) ----
+  // 별도 핸들 아이콘 없이 .log-ex-head 빈 공간을 280ms 길게 누른 뒤 위아래로 끌어 옮긴다.
+  // 9px 이상 움직이면 길게 누르기 취소(일반 스크롤 유지), 드래그 중에는 카드 본문을 접어 순서를 한눈에 본다.
+  let loggerDragSuppressUntil = 0;
+  function wireLoggerExerciseDrag(root) {
+    if (!root.__v62LoggerDragGuard) {
+      root.__v62LoggerDragGuard = true;
+      root.addEventListener('click', (e) => {
+        if (loggerDragSuppressUntil && Date.now() < loggerDragSuppressUntil) {
+          loggerDragSuppressUntil = 0;
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }, true);
+    }
+    const bodyEl = root.querySelector('.logger-body');
+    if (!bodyEl || !activeWorkout) return;
+    const cards = Array.from(bodyEl.querySelectorAll('.log-ex-card[data-ex-card]'));
+    if (!cards.length) return;
+    const canDrag = cards.length > 1;
+    const HOLD_MS = 280;
+    const MOVE_TOL = 9;
+    let pendingCard = null;
+    let dragCard = null;
+    let holdTimer = null;
+    let dragging = false;
+    let startX = 0, startY = 0, lastX = 0, lastY = 0;
+    let autoRaf = null;
+    let lastTouchTime = 0;
+
+    const clearHold = () => {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    };
+    const stopAutoScroll = () => {
+      if (autoRaf) { cancelAnimationFrame(autoRaf); autoRaf = null; }
+    };
+    const headOf = (t) => (t && t.closest) ? t.closest('.log-ex-head') : null;
+    const isInteractive = (t) => {
+      if (!t || !t.closest) return true;
+      if (t.closest('button, a, input, select, textarea')) return true;
+      if (t.closest('[data-act="detail"], [data-act="ex-rest"], [data-act="ex-inc"], [data-act="replace"], [data-act="rm-ex"]')) return true;
+      return false;
+    };
+    const updateDragOrder = (y) => {
+      if (!dragging || !dragCard) return;
+      const others = cards.filter(c => c !== dragCard);
+      let ref = null;
+      let after = false;
+      for (const c of others) {
+        const r = c.getBoundingClientRect();
+        if (y < r.top + r.height / 2) { ref = c; after = false; break; }
+        ref = c; after = true;
+      }
+      if (!ref) return;
+      if (after) {
+        if (ref.nextElementSibling !== dragCard) ref.after(dragCard);
+      } else if (ref.previousElementSibling !== dragCard) {
+        ref.before(dragCard);
+      }
+    };
+    const autoScrollStep = () => {
+      autoRaf = null;
+      if (!dragging || !dragCard) return;
+      const r = bodyEl.getBoundingClientRect();
+      const EDGE = 76;
+      let dy = 0;
+      if (lastY < r.top + EDGE) dy = -Math.min(22, Math.max(8, Math.round((r.top + EDGE - lastY) / 3)));
+      else if (lastY > r.bottom - EDGE) dy = Math.min(22, Math.max(8, Math.round((lastY - (r.bottom - EDGE)) / 3)));
+      if (dy !== 0) {
+        const before = bodyEl.scrollTop;
+        bodyEl.scrollTop = before + dy;
+        if (bodyEl.scrollTop !== before) updateDragOrder(lastY);
+      }
+      autoRaf = requestAnimationFrame(autoScrollStep);
+    };
+    const startDrag = (card) => {
+      if (dragging) return;
+      dragging = true;
+      dragCard = card;
+      pendingCard = null;
+      card.classList.add('is-dragging');
+      document.body.classList.add('logger-reorder-mode');
+      try { if (navigator.vibrate) navigator.vibrate(15); } catch {}
+      try { const sel = window.getSelection && window.getSelection(); if (sel && sel.removeAllRanges) sel.removeAllRanges(); } catch {}
+      updateDragOrder(lastY);
+      if (autoRaf == null) autoRaf = requestAnimationFrame(autoScrollStep);
+    };
+    const finishDrag = () => {
+      clearHold();
+      stopAutoScroll();
+      document.body.classList.remove('logger-reorder-mode');
+      if (!dragging) { pendingCard = null; return; }
+      const card = dragCard;
+      dragging = false;
+      dragCard = null;
+      pendingCard = null;
+      if (card) card.classList.remove('is-dragging');
+      const order = Array.from(bodyEl.querySelectorAll('.log-ex-card[data-ex-card]')).map(c => Number(c.dataset.exCard));
+      loggerDragSuppressUntil = Date.now() + 250;
+      if (order.length === activeWorkout.exercises.length && order.some((v, i) => v !== i)) {
+        const prev = activeWorkout.exercises;
+        activeWorkout.exercises = order.map(i => prev[i]);
+        saveActive();
+        syncActiveNotification();
+        renderLogger();
+      }
+    };
+    const beginPending = (card, x, y) => {
+      if (dragging) return;
+      pendingCard = card;
+      startX = x; startY = y; lastX = x; lastY = y;
+      clearHold();
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        if (pendingCard !== card || dragging) return;
+        startDrag(card);
+      }, HOLD_MS);
+    };
+    const movedBeyondTol = (x, y) => Math.abs(x - startX) >= MOVE_TOL || Math.abs(y - startY) >= MOVE_TOL;
+
+    cards.forEach(card => {
+      const head = card.querySelector('.log-ex-head');
+      if (!head) return;
+      head.addEventListener('contextmenu', (e) => e.preventDefault());
+      card.addEventListener('dragstart', (e) => e.preventDefault());
+      if (!canDrag) return;
+
+      // 터치: 280ms 길게 누르기 → 드래그. 시작 전 9px 이상 움직이면 즉시 취소(평소 스크롤 유지)
+      card.addEventListener('touchstart', (e) => {
+        lastTouchTime = Date.now();
+        if (dragging) return;
+        if (e.touches && e.touches.length > 1) { clearHold(); pendingCard = null; return; }
+        const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
+        if (!t) return;
+        if (!headOf(e.target) || isInteractive(e.target)) return;
+        beginPending(card, t.clientX, t.clientY);
+      }, { passive: true });
+      card.addEventListener('touchmove', (e) => {
+        if (!e.touches || !e.touches.length) return;
+        const t = e.touches[0];
+        lastX = t.clientX; lastY = t.clientY;
+        if (!dragging) {
+          if (holdTimer !== null && movedBeyondTol(t.clientX, t.clientY)) {
+            clearHold();
+            pendingCard = null;
+          }
+          return;
+        }
+        if (e.cancelable) e.preventDefault();
+        updateDragOrder(lastY);
+      }, { passive: false });
+      card.addEventListener('touchend', (e) => {
+        lastTouchTime = Date.now();
+        if (dragging) {
+          if (e.cancelable) e.preventDefault();
+          finishDrag();
+          return;
+        }
+        clearHold();
+        pendingCard = null;
+      }, { passive: false });
+      card.addEventListener('touchcancel', () => {
+        lastTouchTime = Date.now();
+        clearHold();
+        if (dragging) finishDrag(); else pendingCard = null;
+      });
+
+      // 마우스(데스크톱·Playwright)
+      card.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || dragging) return;
+        if (loggerDragSuppressUntil && Date.now() < loggerDragSuppressUntil && Date.now() - lastTouchTime < 900) return;
+        if (!headOf(e.target) || isInteractive(e.target)) return;
+        beginPending(card, e.clientX, e.clientY);
+        const onMove = (ev) => {
+          lastX = ev.clientX; lastY = ev.clientY;
+          if (!dragging) {
+            if (holdTimer !== null && movedBeyondTol(ev.clientX, ev.clientY)) {
+              clearHold();
+              pendingCard = null;
+            }
+            return;
+          }
+          ev.preventDefault();
+          updateDragOrder(lastY);
+        };
+        const onUp = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          if (dragging) finishDrag(); else { clearHold(); pendingCard = null; }
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      });
+    });
+  }
+
   // ---- Active Workout Logger Renderer ----
   function renderLogger() {
     const root = document.getElementById('logger-root');
@@ -2185,6 +2381,7 @@
       }
     });
 
+    wireLoggerExerciseDrag(root);
     renderRestBar();
     syncWakeLock();
   }
@@ -2640,16 +2837,172 @@
         ? { id: tpl.id, name: tpl.name, exercises: tpl.exercises.slice(), isNew: false }
         : { id: uid('tpl_'), name: '', exercises: [], isNew: true });
 
+    // v62: 루틴 편집 — 각 운동 행의 빈 공간을 꾹 눌러(280ms) 위아래로 끌어 순서 변경
+    // 드롭 시 draft.exercises 순서를 확정하고 DOM의 data-ex-row·data-rm 인덱스를 갱신한다.
+    function wireTplRowDrag(body) {
+      if (!body.__v62TplDragGuard) {
+        body.__v62TplDragGuard = true;
+        body.addEventListener('click', (e) => {
+          if (body.__v62TplDragSuppressUntil && Date.now() < body.__v62TplDragSuppressUntil) {
+            body.__v62TplDragSuppressUntil = 0;
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }, true);
+      }
+      const rows = Array.from(body.querySelectorAll('.tpl-ex-row[data-ex-row]'));
+      if (rows.length < 2) return;
+      const scroller = body;
+      const HOLD_MS = 280, MOVE_TOL = 9;
+      let pendingRow = null, dragRow = null, holdTimer = null, dragging = false;
+      let startX = 0, startY = 0, lastX = 0, lastY = 0, autoRaf = null, lastTouchTime = 0;
+
+      const clearHold = () => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } };
+      const stopAuto = () => { if (autoRaf) { cancelAnimationFrame(autoRaf); autoRaf = null; } };
+      const isInteractive = (t) => !!(t && t.closest && t.closest('button, a, input, select, textarea, [data-rm]'));
+      const updateDragOrder = (y) => {
+        if (!dragging || !dragRow) return;
+        const others = rows.filter(r => r !== dragRow);
+        let ref = null, after = false;
+        for (const r of others) {
+          const rc = r.getBoundingClientRect();
+          if (y < rc.top + rc.height / 2) { ref = r; after = false; break; }
+          ref = r; after = true;
+        }
+        if (!ref) return;
+        if (after) { if (ref.nextElementSibling !== dragRow) ref.after(dragRow); }
+        else if (ref.previousElementSibling !== dragRow) ref.before(dragRow);
+      };
+      const autoStep = () => {
+        autoRaf = null;
+        if (!dragging || !dragRow) return;
+        const rr = scroller.getBoundingClientRect();
+        const EDGE = 64;
+        let dy = 0;
+        if (lastY < rr.top + EDGE) dy = -Math.min(20, Math.max(8, Math.round((rr.top + EDGE - lastY) / 3)));
+        else if (lastY > rr.bottom - EDGE) dy = Math.min(20, Math.max(8, Math.round((lastY - (rr.bottom - EDGE)) / 3)));
+        if (dy !== 0) {
+          const before = scroller.scrollTop;
+          scroller.scrollTop = before + dy;
+          if (scroller.scrollTop !== before) updateDragOrder(lastY);
+        }
+        autoRaf = requestAnimationFrame(autoStep);
+      };
+      const startDrag = (row) => {
+        if (dragging) return;
+        dragging = true;
+        dragRow = row;
+        pendingRow = null;
+        row.classList.add('tpl-ex-dragging');
+        document.body.classList.add('tpl-ex-reordering');
+        try { if (navigator.vibrate) navigator.vibrate(15); } catch {}
+        try { const sel = window.getSelection && window.getSelection(); if (sel && sel.removeAllRanges) sel.removeAllRanges(); } catch {}
+        updateDragOrder(lastY);
+        if (autoRaf == null) autoRaf = requestAnimationFrame(autoStep);
+      };
+      const finishDrag = () => {
+        clearHold();
+        stopAuto();
+        document.body.classList.remove('tpl-ex-reordering');
+        if (!dragging) { pendingRow = null; return; }
+        const row = dragRow;
+        dragging = false;
+        dragRow = null;
+        pendingRow = null;
+        if (row) row.classList.remove('tpl-ex-dragging');
+        body.__v62TplDragSuppressUntil = Date.now() + 250;
+        const order = Array.from(body.querySelectorAll('.tpl-ex-row[data-ex-row]')).map(r => Number(r.dataset.exRow));
+        if (order.length === draft.exercises.length && order.some((v, i) => v !== i)) {
+          const next = order.map(i => draft.exercises[i]);
+          draft.exercises.length = 0;
+          draft.exercises.push(...next);
+          body.querySelectorAll('.tpl-ex-row[data-ex-row]').forEach((r, i) => {
+            r.dataset.exRow = String(i);
+            const rm = r.querySelector('button[data-rm]');
+            if (rm) rm.dataset.rm = String(i);
+          });
+        }
+      };
+      const begin = (row, x, y) => {
+        if (dragging) return;
+        pendingRow = row;
+        startX = x; startY = y; lastX = x; lastY = y;
+        clearHold();
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          if (pendingRow !== row || dragging) return;
+          startDrag(row);
+        }, HOLD_MS);
+      };
+      const beyond = (x, y) => Math.abs(x - startX) >= MOVE_TOL || Math.abs(y - startY) >= MOVE_TOL;
+
+      rows.forEach(row => {
+        row.addEventListener('contextmenu', (e) => e.preventDefault());
+        row.addEventListener('dragstart', (e) => e.preventDefault());
+        row.addEventListener('touchstart', (e) => {
+          lastTouchTime = Date.now();
+          if (dragging) return;
+          if (e.touches && e.touches.length > 1) { clearHold(); pendingRow = null; return; }
+          const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
+          if (!t || isInteractive(e.target)) return;
+          begin(row, t.clientX, t.clientY);
+        }, { passive: true });
+        row.addEventListener('touchmove', (e) => {
+          if (!e.touches || !e.touches.length) return;
+          const t = e.touches[0];
+          lastX = t.clientX; lastY = t.clientY;
+          if (!dragging) {
+            if (holdTimer !== null && beyond(t.clientX, t.clientY)) { clearHold(); pendingRow = null; }
+            return;
+          }
+          if (e.cancelable) e.preventDefault();
+          updateDragOrder(lastY);
+        }, { passive: false });
+        row.addEventListener('touchend', (e) => {
+          lastTouchTime = Date.now();
+          if (dragging) { if (e.cancelable) e.preventDefault(); finishDrag(); return; }
+          clearHold(); pendingRow = null;
+        }, { passive: false });
+        row.addEventListener('touchcancel', () => {
+          lastTouchTime = Date.now();
+          clearHold();
+          if (dragging) finishDrag(); else pendingRow = null;
+        });
+        row.addEventListener('mousedown', (e) => {
+          if (e.button !== 0 || dragging) return;
+          if (body.__v62TplDragSuppressUntil && Date.now() < body.__v62TplDragSuppressUntil && Date.now() - lastTouchTime < 900) return;
+          if (isInteractive(e.target)) return;
+          begin(row, e.clientX, e.clientY);
+          const onMove = (ev) => {
+            lastX = ev.clientX; lastY = ev.clientY;
+            if (!dragging) {
+              if (holdTimer !== null && beyond(ev.clientX, ev.clientY)) { clearHold(); pendingRow = null; }
+              return;
+            }
+            ev.preventDefault();
+            updateDragOrder(lastY);
+          };
+          const onUp = () => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            if (dragging) finishDrag(); else { clearHold(); pendingRow = null; }
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        });
+      });
+    }
+
     function render(body) {
       const exListHtml = draft.exercises.map((id, i) => {
         const meta = getEx(id) || { ko: id, equip: 'other' };
         return `
-          <div style="display:flex;align-items:center;justify-content:space-between;background:var(--fill);border-radius:12px;padding:10px 12px;margin-bottom:6px;">
-            <div>
-              <div style="font-size:14px;font-weight:650;">${esc(meta.ko)}</div>
-              <div style="font-size:11.5px;color:var(--quiet);">${esc(window.EQUIP_LABELS[meta.equip] || '')}</div>
+          <div class="tpl-ex-row" data-ex-row="${i}">
+            <div class="tpl-ex-info">
+              <div class="tpl-ex-name">${esc(meta.ko)}</div>
+              <div class="tpl-ex-sub">${esc(window.EQUIP_LABELS[meta.equip] || '')}</div>
             </div>
-            <button class="icon-btn" style="width:34px;height:34px;background:transparent;" data-rm="${i}">${glyph('x', 'glyph-sm')}</button>
+            <button class="icon-btn tpl-ex-rm" style="width:34px;height:34px;background:transparent;" data-rm="${i}" aria-label="${esc(meta.ko)} 빼기">${glyph('x', 'glyph-sm')}</button>
           </div>
         `;
       }).join('');
@@ -2702,6 +3055,7 @@
           showToast('루틴을 삭제했어요');
         };
       }
+      wireTplRowDrag(body);
     }
 
     openSheet(draft.isNew ? '새 루틴 만들기' : '루틴 편집', '<div id="tpl-ed-wrap"></div>', (body) => render(body), {

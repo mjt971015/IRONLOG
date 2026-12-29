@@ -1,6 +1,6 @@
 {
-  "versionCode": 61,
-  "versionName": "1.1.59",
+  "versionCode": 62,
+  "versionName": "1.1.60",
   "apkUrl": "https://mjt971015.github.io/IRONLOG/IRONLOG-debug.apk",
-  "notes": "세트 유형에 S(싱글) 추가, 운동 중 PR 배지를 한 종목의 가장 높은 세트 1개에만 표시"
+  "notes": "운동 중 로거·루틴 편집에서 꾹 눌러 드래그로 운동 순서 변경"
 }

@@ -3546,6 +3546,79 @@ body.diet-meal-dragging { user-select: none; -webkit-user-select: none; }
   margin-top: 2px;
 }
 
+/* ===================== v62: 꾹 눌러 드래그로 운동 순서 변경 ===================== */
+/* 운동 중 로거 — .log-ex-head 빈 공간을 길게 눌러 위아래로 끌어 순서 변경 (별도 핸들 아이콘 없음) */
+.log-ex-head {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.log-ex-card {
+  transition: transform .12s ease, box-shadow .12s ease, outline-color .12s ease;
+}
+body.logger-reorder-mode {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+body.logger-reorder-mode input,
+body.logger-reorder-mode textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* 드래그 모드 동안 카드 본문을 접어 썸네일+제목+기구 헤더만 보여 순서를 한눈에 본다 */
+body.logger-reorder-mode .log-ex-card {
+  padding: 9px 10px;
+  margin-bottom: 8px;
+}
+body.logger-reorder-mode .log-ex-card > :not(.log-ex-head) { display: none !important; }
+body.logger-reorder-mode .log-ex-head { padding: 0 4px; align-items: center; }
+body.logger-reorder-mode .log-ex-pills,
+body.logger-reorder-mode .log-ex-head .icon-btn { display: none; }
+.log-ex-card.is-dragging {
+  position: relative;
+  z-index: 30;
+  transform: scale(1.02);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  box-shadow: 0 12px 28px rgb(0 0 0 / .38);
+  background: var(--card);
+  opacity: .97;
+}
+/* 루틴 편집 모달 — 운동 행 빈 공간을 길게 눌러 위아래로 끌어 순서 변경 */
+.tpl-ex-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--fill);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 6px;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: transform .12s ease, box-shadow .12s ease, outline-color .12s ease;
+}
+.tpl-ex-info { min-width: 0; }
+.tpl-ex-name { font-size: 14px; font-weight: 650; }
+.tpl-ex-sub { font-size: 11.5px; color: var(--quiet); }
+.tpl-ex-row.tpl-ex-dragging {
+  position: relative;
+  z-index: 30;
+  transform: scale(1.02);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  box-shadow: 0 10px 24px rgb(0 0 0 / .34);
+  background: var(--card);
+  opacity: .97;
+}
+body.tpl-ex-reordering {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 </style>
 </head>
 <body>
